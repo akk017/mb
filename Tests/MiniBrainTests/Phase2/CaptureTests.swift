@@ -159,6 +159,7 @@ func fakePDF(_ tag: String = "a") -> Data { Data("%PDF-1.4\n\(tag)".utf8) }
 struct FakePasteboard: PasteboardReading {
     var strings: [String: String] = [:]
     var datas: [String: Data] = [:]
+    var fileURLs: [URL] = []
     var availableTypes: [String] { Array(strings.keys) + Array(datas.keys) }
     func data(forType type: String) -> Data? { datas[type] ?? strings[type].map { Data($0.utf8) } }
     func string(forType type: String) -> String? { strings[type] }

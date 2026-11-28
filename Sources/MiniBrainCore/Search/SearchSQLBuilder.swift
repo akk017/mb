@@ -39,7 +39,9 @@ public enum SearchSQLBuilder {
         for filter in filters {
             switch filter {
             case .type(let type):
-                clauses.append("items.type = ?")
+                // Built-in kinds list only items without a custom kind
+                // (Products items show under Products, not Images).
+                clauses.append("items.type = ? AND items.custom_type_id IS NULL")
                 args.append(type.rawValue.databaseValue)
             case .customType(let name):
                 clauses.append("items.custom_type_id IN (SELECT id FROM custom_types WHERE name = ? COLLATE NOCASE)")

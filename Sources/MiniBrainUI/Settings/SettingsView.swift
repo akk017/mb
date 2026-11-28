@@ -56,7 +56,7 @@ public struct SettingsView: View {
             Group {
                 if let types { TypesSettingsTab(model: types) } else { unavailable }
             }
-            .tabItem { Label { Text("Types") } icon: { Icon(.layers, size: 18) } }
+            .tabItem { Label { Text("Kinds") } icon: { Icon(.layers, size: 18) } }
             .tag(SettingsNavigation.Tab.types)
             Group {
                 if let storage { StorageSettingsTab(storage: storage) } else { unavailable }
@@ -72,8 +72,7 @@ public struct SettingsView: View {
                 .tabItem { Label { Text("About") } icon: { Icon(.brain, size: 18) } }
                 .tag(SettingsNavigation.Tab.about)
         }
-        .frame(width: 600)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minWidth: 600, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         .tint(Theme.accent)
     }
 
@@ -86,7 +85,6 @@ public struct SettingsView: View {
 
 struct TypesSettingsTab: View {
     @Bindable var model: TypesSettings
-    @State private var confirmDelete = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -99,16 +97,17 @@ struct TypesSettingsTab: View {
                 .listStyle(.bordered)
                 HStack(spacing: 0) {
                     Button { model.addType() } label: { Icon(.plus, size: 14).frame(width: 24, height: 20) }
-                        .help("New type")
-                    Button { confirmDelete = true } label: { Icon(.minus, size: 14).frame(width: 24, height: 20) }
+                        .help("New kind")
+                    Button { model.deleteSelected() } label: { Icon(.minus, size: 14).frame(width: 24, height: 20) }
                         .disabled(model.selectedID == nil)
-                        .help("Delete type")
+                        .help("Delete kind")
                     Spacer()
                 }
                 .buttonStyle(.borderless)
                 .padding(4)
             }
-            .frame(width: 180, height: 330)
+            .frame(width: 180)
+            .frame(maxHeight: .infinity)
             .padding(16)
 
             Group {
@@ -116,29 +115,23 @@ struct TypesSettingsTab: View {
                     editor
                 } else {
                     ContentUnavailableView {
-                        Label { Text("No Custom Types") } icon: { Icon(.layers, size: 28) }
+                        Label { Text("No Custom Kinds") } icon: { Icon(.layers, size: 28) }
                     } description: {
-                        Text("Create types like “Products” with your own fields. Hold ⇧ while dropping to save into one.")
+                        Text("Create kinds like “Products” with your own fields. Hold ⇧ while dropping to save as one.")
                     } actions: {
-                        Button("New Type") { model.addType() }
+                        Button("New Kind") { model.addType() }
                     }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 360, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .onDisappear { model.commit() }
-        .confirmationDialog("Delete “\(model.draft?.name ?? "")”?", isPresented: $confirmDelete) {
-            Button("Delete Type", role: .destructive) { model.deleteSelected() }
-        } message: {
-            let count = model.selectedID.map(model.itemCount(for:)) ?? 0
-            Text(count == 0 ? "No items use this type." : "\(count) item\(count == 1 ? "" : "s") will keep their content but lose this type and its field values.")
-        }
     }
 
     private var editor: some View {
         Form {
             Section {
-                TextField("Type Name", text: Binding(get: { model.draft?.name ?? "" }, set: { model.draft?.name = $0 }))
+                TextField("Kind Name", text: Binding(get: { model.draft?.name ?? "" }, set: { model.draft?.name = $0 }))
                     .onSubmit { model.commit() }
                 if let error = model.error {
                     Text(error).font(.caption).foregroundStyle(.orange)
@@ -179,7 +172,7 @@ struct TypesSettingsTab: View {
                 } header: {
                     Text("CSV")
                 } footer: {
-                    Text("One row per item. Columns: title, url, text, note, tags, image (file path) and this type's field names.")
+                    Text("One row per item. Columns: title, url, text, note, tags, image (file path) and this kind's field names. A Link field is the url.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .sheet(item: Binding(get: { csv.pending.map(PendingBox.init) }, set: { if $0 == nil { csv.cancel() } })) { box in
@@ -228,7 +221,14 @@ struct GeneralSettingsTab: View {
     var onDockModeChange: () -> Void = {}
     var onRecognizedTextVisibilityChange: () -> Void = {}
     var clearRecognizedText: () throws -> Int = { 0 }
-    @State private var confirmClear = false
+    private func removeRecognizedText() {
+        do {
+            let n = try clearRecognizedText()
+            clearMessage = n == 0 ? "No saved images had recognized text." : "Removed text from \(n) image\(n == 1 ? "" : "s")."
+        } catch {
+            clearMessage = error.localizedDescription
+        }
+    }
     @State private var clearMessage: String?
 
     var body: some View {
@@ -283,7 +283,7 @@ struct GeneralSettingsTab: View {
                         Text(clearMessage).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Remove Recognized Text…") { confirmClear = true }
+                    Button("Remove Recognized Text") { removeRecognizedText() }
                 }
             } header: {
                 Text("Text Recognition (OCR)")
@@ -298,18 +298,6 @@ struct GeneralSettingsTab: View {
         .onChange(of: preferences.showRecognizedText) { onRecognizedTextVisibilityChange() }
         .onChange(of: preferences.dockMode) { onDockModeChange() }
         .onChange(of: preferences.appearance) { NSApp.appearance = preferences.appearance.nsAppearance }
-        .confirmationDialog("Remove recognized text from all saved images?", isPresented: $confirmClear) {
-            Button("Remove Text", role: .destructive) {
-                do {
-                    let n = try clearRecognizedText()
-                    clearMessage = n == 0 ? "No saved images had recognized text." : "Removed text from \(n) image\(n == 1 ? "" : "s")."
-                } catch {
-                    clearMessage = error.localizedDescription
-                }
-            }
-        } message: {
-            Text("The images stay; only the text read from them is deleted, so it no longer appears in search.")
-        }
     }
 }
 

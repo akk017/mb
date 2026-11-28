@@ -54,6 +54,7 @@ public enum EnrichmentQueue {
             sql: """
                 SELECT * FROM enrichment_queue
                  WHERE status = 'pending' AND next_attempt_at <= ?
+                   AND item_id NOT IN (SELECT id FROM items WHERE trashed_at IS NOT NULL)
                  ORDER BY next_attempt_at, id LIMIT 1
                 """,
             arguments: [now])
@@ -123,7 +124,11 @@ public enum EnrichmentQueue {
     }
 
     public static func nextDueDate(in db: Database) throws -> Date? {
-        try Date.fetchOne(db, sql: "SELECT min(next_attempt_at) FROM enrichment_queue WHERE status = 'pending'")
+        // Items in Trash wait (their jobs run again after Put Back).
+        try Date.fetchOne(db, sql: """
+            SELECT min(next_attempt_at) FROM enrichment_queue
+             WHERE status = 'pending' AND item_id NOT IN (SELECT id FROM items WHERE trashed_at IS NOT NULL)
+            """)
     }
 
     public static func jobs(for itemID: String, in db: Database) throws -> [EnrichmentJob] {

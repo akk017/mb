@@ -101,7 +101,7 @@ public struct ImageOptimizeProcessor: EnrichmentProcessor {
             return EnrichmentResult(
                 meta: [Self.optimizedKey: true, LinkPreviewProcessor.previewBlobKey: .string(newHash)],
                 obsoleteBlobs: [hash])
-        case .text, .pdf:
+        case .text, .pdf, .markdown, .file:
             return .empty
         }
     }

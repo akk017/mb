@@ -285,3 +285,22 @@ func runProcessor(_ processor: any EnrichmentProcessor, payload: CapturePayload,
         #expect(try jobs(env, item.id).first?.lastError?.contains("interrupted") == true)
     }
 }
+
+/// Jobs of items in Trash wait; Put Back lets them run.
+@Suite struct TrashedEnrichmentTests {
+    @Test func trashedItemsAreSkippedUntilRestored() async throws {
+        let env = try TestEnv()
+        let capture = CaptureService(database: env.db, blobs: env.blobs, clock: env.clock, enabledKinds: [.aiTags])
+        let item = try capture.capture(.plainText("A note about sourdough"))
+        try env.repo.trash(item.id)
+        let worker = EnrichmentWorker(database: env.db, blobs: env.blobs, clock: env.clock, processors: [
+            FakeProcessor(kind: .aiTags, result: EnrichmentResult(aiTags: ["bread"])),
+        ])
+        #expect(await worker.runPending() == 0)
+        #expect(try jobs(env, item.id).map(\.status) == [.pending])
+        #expect(try env.read { try EnrichmentQueue.nextDueDate(in: $0) } == nil) // no busy-waiting on it
+        try env.repo.restore(item.id)
+        #expect(await worker.runPending() == 1)
+        #expect(try jobs(env, item.id).map(\.status) == [.done])
+    }
+}

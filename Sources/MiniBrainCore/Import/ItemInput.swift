@@ -26,7 +26,7 @@ public struct PreparedItem: Sendable {
 /// One way to turn loose input (API JSON, a CSV row) into items, with the
 /// same validation everywhere: validate first (`prepare`), then `save`.
 ///
-/// Keys: `type`, `title`, `text`, `url`, `note`, `fields` (name/id → value),
+/// Keys: `kind` (or the old name `type`), `title`, `text`, `url`, `note`, `fields` (name/id → value),
 /// `tags` ([String]), `image_base64`, `pdf_base64`, `image_path`.
 /// Content: an image alone makes an Image item; with url/text/pdf it becomes
 /// the cover. Otherwise pdf > url > text > title.
@@ -51,16 +51,31 @@ public struct ItemInputService: Sendable {
         let title = try string(input, "title")
         let text = try string(input, "text")
         let note = try string(input, "note")
-        let urlString = try string(input, "url")
+        var urlString = try string(input, "url")
+        let markdown = try string(input, "markdown")
+        // Any file (Files kind): a path on this Mac, or base64 + file_name.
+        var filePayload: CapturePayload?
+        if let path = try string(input, "file_path") {
+            let url = try Self.resolveFile(path, baseDirectory: baseDirectory)
+            do { filePayload = try FilePayloadReader.payload(forFile: url) }
+            catch { throw ItemInputError(400, "can't read file \(url.path): \(error.localizedDescription)") }
+        } else if let base64 = try string(input, "file_base64") {
+            guard let name = try string(input, "file_name") else { throw ItemInputError(400, "file_base64 needs file_name (e.g. \"report.docx\")") }
+            guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters) else {
+                throw ItemInputError(400, "file_base64 is not valid base64")
+            }
+            filePayload = FilePayloadReader.payload(data: data, name: name, ext: (name as NSString).pathExtension.lowercased())
+        }
 
-        // Custom type + fields.
+        // Custom kind + fields. `kind` is the name now; `type` still works.
+        // A built-in kind name ("image", "link", …) means no custom kind.
         var type: CustomType?
-        if let name = try string(input, "type") {
+        if let name = try string(input, "kind") ?? string(input, "type") {
             let all = try types ?? customTypes.all()
             type = Self.findType(name, in: all)
-            guard type != nil else {
+            if type == nil, QueryParser.itemType(name) == nil {
                 let known = all.map(\.name).joined(separator: ", ")
-                throw ItemInputError(404, "Unknown type '\(name)'" + (known.isEmpty ? " (no custom types yet)" : ". Known: \(known)"))
+                throw ItemInputError(404, "Unknown kind '\(name)'" + (known.isEmpty ? " (no custom kinds yet)" : ". Known: \(known)"))
             }
         }
         var fieldValues: [String: String] = [:]
@@ -75,6 +90,15 @@ public struct ItemInputService: Sendable {
                     let value = try Self.fieldString(raw, field: field.name)
                     if field.kind == .webLink, !value.isEmpty, CustomType.webURL(from: value) == nil {
                         throw ItemInputError(400, "\(field.name) must be a web address, got '\(value)'")
+                    }
+                    if field.id == type.urlField?.id {
+                        // The type's Link/URL field is the item's URL.
+                        guard !value.isEmpty else { continue }
+                        if let urlString, WebURL.normalize(urlString) != WebURL.normalize(value) {
+                            throw ItemInputError(400, "url '\(urlString)' and \(field.name) '\(value)' differ; they are the same thing now — send one")
+                        }
+                        urlString = value
+                        continue
                     }
                     fieldValues[field.id] = value
                 }
@@ -103,19 +127,25 @@ public struct ItemInputService: Sendable {
         if let imageData, !ItemEditor.isDecodableImage(imageData) {
             throw ItemInputError(400, input["image_path"] != nil ? "image file isn't an image" : "image_base64 isn't an image")
         }
-        let hasOtherContent = urlString != nil || text != nil || input["pdf_base64"] is String
+        let hasOtherContent = urlString != nil || text != nil || markdown != nil || input["pdf_base64"] is String
         let cover: Data? = hasOtherContent ? imageData : nil
 
         // Content.
         var payload: CapturePayload
         var noteToSave = note
-        if let imageData, !hasOtherContent {
+        if var filePayload {
+            if filePayload.suggestedName == nil, let title { filePayload.suggestedName = title }
+            payload = filePayload
+        } else if let imageData, !hasOtherContent {
             payload = CapturePayload(imageData: imageData, suggestedName: title)
         } else if let base64 = try string(input, "pdf_base64") {
             guard let data = Data(base64Encoded: base64, options: .ignoreUnknownCharacters), data.starts(with: Data("%PDF".utf8)) else {
                 throw ItemInputError(400, "pdf_base64 is not a base64 PDF")
             }
             payload = CapturePayload(pdfData: data, suggestedName: title)
+        } else if let markdown {
+            if urlString != nil || text != nil { throw ItemInputError(400, "Send markdown on its own (not with url or text)") }
+            payload = CapturePayload(markdown: markdown, suggestedName: title)
         } else if let urlString {
             guard let url = WebURL.normalize(urlString) else {
                 throw ItemInputError(400, "url '\(urlString)' is not a valid web address (e.g. https://example.com or blog.example.com)")
@@ -186,6 +216,17 @@ public struct ItemInputService: Sendable {
         case is NSNull: return ""
         default: throw ItemInputError(400, "\(field) must be a string or number")
         }
+    }
+
+    /// A file on this Mac (absolute, ~, or relative to `baseDirectory`).
+    static func resolveFile(_ raw: String, baseDirectory: URL?) throws -> URL {
+        let expanded = (raw.trimmingCharacters(in: .whitespacesAndNewlines) as NSString).expandingTildeInPath
+        let url: URL
+        if expanded.hasPrefix("/") { url = URL(fileURLWithPath: expanded) }
+        else if let baseDirectory { url = baseDirectory.appendingPathComponent(expanded) }
+        else { throw ItemInputError(400, "file '\(raw)' is a relative path; use an absolute path") }
+        guard FileManager.default.fileExists(atPath: url.path) else { throw ItemInputError(400, "file not found: \(url.path)") }
+        return url
     }
 
     /// Reads an image file on this Mac (absolute, ~, or relative to `baseDirectory`).

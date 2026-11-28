@@ -1,6 +1,7 @@
 import AppKit
 import MiniBrainCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Library window: solid sidebar · gallery · property panel.
 public struct LibraryView: View {
@@ -296,10 +297,8 @@ struct LibrarySidebar: View {
     @Bindable var model: LibraryViewModel
     @FocusState private var searchFocused: Bool
     @State private var hintIndex = 0
-    @State private var tagToDelete: String?
     @State private var completionIndex = 0
     @State private var completionsDismissedFor: String?
-    @AppStorage("sidebar.typesCollapsed") private var typesCollapsed = false
     @AppStorage("sidebar.tagsCollapsed") private var tagsCollapsed = false
     @AppStorage("sidebar.colorsCollapsed") private var colorsCollapsed = false
     static let colors = ["red", "orange", "yellow", "green", "blue", "purple", "pink", "brown", "black", "white", "gray"]
@@ -313,26 +312,27 @@ struct LibrarySidebar: View {
                 .zIndex(1) // completion list floats over the rows below
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    row("All Items", icon: .layoutGrid, selected: model.filters == LibraryFilters()) {
-                        model.filters = LibraryFilters()
+                    row("All Items", icon: .layoutGrid, selected: model.filters == LibraryFilters() && !model.showingTrash) {
+                        model.showAllItems()
                     }
                     row("Today", icon: .calendar, selected: model.filters.addedToday) {
                         model.filters.addedToday.toggle()
                     }
-                    ForEach(ItemType.allCases, id: \.self) { type in
-                        row(type.displayName, icon: type.icon, selected: model.filters.type == type) {
+                    ForEach(ItemType.sidebarOrder, id: \.self) { type in
+                        row(type.displayName, icon: type.icon, selected: model.filters.type == type && !model.showingTrash) {
                             model.filters.type = model.filters.type == type ? nil : type
                         }
                     }
-
-                    if !model.customTypes.isEmpty {
-                        header("Types", isCollapsed: $typesCollapsed)
-                        if !typesCollapsed { ForEach(model.customTypes) { type in
-                            let on = model.filters.customType?.caseInsensitiveCompare(type.name) == .orderedSame
-                            row(type.name, icon: .layers, selected: on) {
-                                model.filters.customType = on ? nil : type.name
-                            }
-                        } }
+                    // Custom kinds (e.g. Products) sit with the built-in kinds.
+                    ForEach(model.customTypes) { type in
+                        let on = model.filters.customType?.caseInsensitiveCompare(type.name) == .orderedSame && !model.showingTrash
+                        row(type.name, icon: .layers, selected: on) {
+                            model.filters.customType = on ? nil : type.name
+                        }
+                    }
+                    row(model.trashCount > 0 ? "Trash (\(model.trashCount))" : "Trash", icon: .trash,
+                        selected: model.showingTrash) {
+                        model.showingTrash = true
                     }
 
                     if !model.allTags.isEmpty {
@@ -353,7 +353,7 @@ struct LibrarySidebar: View {
                             }
                             .buttonStyle(SidebarButtonStyle())
                             .contextMenu {
-                                Button("Delete Tag…", role: .destructive) { tagToDelete = tag }
+                                Button("Delete Tag", role: .destructive) { Task { try? await model.deleteTagEverywhere(tag) } }
                             }
                         } }
                     }
@@ -381,18 +381,6 @@ struct LibrarySidebar: View {
             .scrollIndicators(.never)
         }
         .background(Theme.sidebar)
-        .confirmationDialog(
-            "Delete the tag “\(tagToDelete ?? "")”?",
-            isPresented: Binding(get: { tagToDelete != nil }, set: { if !$0 { tagToDelete = nil } })
-        ) {
-            Button("Delete Tag", role: .destructive) {
-                guard let name = tagToDelete else { return }
-                Task { try? await model.deleteTagEverywhere(name) }
-            }
-        } message: {
-            let n = tagToDelete.map(model.usageCount(ofTag:)) ?? 0
-            Text("It will be removed from \(n) item\(n == 1 ? "" : "s"). The items themselves are kept, and AI won’t add this tag back to them.")
-        }
     }
 
     private var completions: [SearchCompletion.Suggestion] {
@@ -479,7 +467,7 @@ struct LibrarySidebar: View {
             }
         }
         .background { Button("") { searchFocused = true }.keyboardShortcut("f").opacity(0) }
-        .help("Search  (type:image tag:work color:red meta.price<100)")
+        .help("Search  (kind:image tag:work color:red meta.price<100)")
     }
 
     /// Section header; click to collapse/expand (remembered).
@@ -641,6 +629,12 @@ struct GalleryView: View {
                     } description: {
                         Text("Press ⌘⇧Space, or just start dragging something, and drop it in.")
                     }
+                } else if model.showingTrash && model.results.isEmpty && !model.isSearching {
+                    ContentUnavailableView {
+                        Label("Trash is empty", systemImage: "trash")
+                    } description: {
+                        Text("Deleted items stay here for 30 days, then they and their files are removed.")
+                    }
                 } else if model.showsNoResults {
                     ContentUnavailableView.search(text: model.queryString)
                 } else {
@@ -684,8 +678,7 @@ struct GalleryView: View {
                     model.clearSelection()
                 case .trashSelection:
                     guard !model.selectedIDs.isEmpty else { return false }
-                    try? model.trashSelected()
-                    Task { await model.refresh() }
+                    Task { await model.deleteSelectionForKey() }
                 }
                 return true
             }
@@ -715,6 +708,11 @@ struct GalleryView: View {
             Spacer()
             Text("\(model.results.count) item\(model.results.count == 1 ? "" : "s")")
                 .foregroundStyle(Theme.tertiary)
+            if model.showingTrash {
+                Button("Empty Trash") { Task { await model.emptyTrash() } }
+                    .disabled(model.trashCount == 0)
+                    .padding(.leading, 8)
+            }
         }
         .font(.system(size: 13.5))
         .lineLimit(1)
@@ -723,6 +721,7 @@ struct GalleryView: View {
     }
 
     private var crumb: (title: String, icon: LucideIcon)? {
+        if model.showingTrash { return ("Trash", .trash) }
         let f = model.filters
         if let name = f.customType { return (name, .layers) }
         if let type = f.type { return (type.displayName, type.icon) }
@@ -751,9 +750,9 @@ struct GalleryCard: View {
     static func infoLine(for item: Item, snippet: String?, showsRecognizedText: Bool) -> InfoLine {
         if let url = item.url ?? item.meta["source_url"]?.stringValue { return .url(url) }
         let allowed = switch item.type {
-        case .text: true
+        case .text, .markdown: true
         case .image: showsRecognizedText
-        case .pdf, .link: false
+        case .pdf, .link, .file: false
         }
         if allowed, let snippet, !snippet.isEmpty { return .snippet(snippet) }
         return .blank
@@ -778,7 +777,7 @@ struct GalleryCard: View {
             // Fixed slots so every card has the same height.
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 7) {
-                    Icon(item.type.icon, size: 15)
+                    Icon(customTypeName == nil ? item.type.icon : .layers, size: 15)
                         .foregroundStyle(Theme.secondary)
                     Text(item.title.isEmpty ? "Untitled" : item.title)
                         .font(.system(size: 14.5, weight: .semibold))
@@ -806,9 +805,7 @@ struct GalleryCard: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
             .strokeBorder(selected ? Theme.accent : (hovering ? Theme.selectedRow : Theme.cardBorder),
                           lineWidth: selected ? 2 : 1))
-        // Shadow only on hover: per-card shadows are re-rendered offscreen
-        // on every layout pass and make resizing stutter.
-        .shadow(color: .black.opacity(hovering ? 0.18 : 0), radius: hovering ? 6 : 0, y: 1)
+        // No shadow (not even on hover): the border change is the hover cue.
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .onHover {
             LoopDetector.shared.tick("hover.galleryCard", detail: "\($0)")
@@ -816,6 +813,7 @@ struct GalleryCard: View {
         }
     }
 
+    static let hoverShadowRadius: CGFloat = 0
     static let titleHeight: CGFloat = 20
     static let tagsHeight: CGFloat = 20
     static let infoHeight: CGFloat = 16
@@ -857,9 +855,15 @@ struct ItemContextMenu: View {
     var body: some View {
         if model.isMultiSelection, model.isSelected(item.id) {
             Text("\(model.selectedIDs.count) items selected")
-            Button("Move \(model.selectedIDs.count) Items to Trash", role: .destructive) {
-                try? model.trashSelected()
-                Task { await model.refresh() }
+            if model.showingTrash {
+                Button("Put Back \(model.selectedIDs.count) Items") { Task { await model.restore(model.selectedIDs) } }
+                Button("Delete \(model.selectedIDs.count) Items Permanently", role: .destructive) {
+                    Task { await model.deletePermanently(model.selectedIDs) }
+                }
+            } else {
+                Button("Move \(model.selectedIDs.count) Items to Trash", role: .destructive) {
+                    Task { await model.moveToTrash(model.selectedIDs) }
+                }
             }
         } else {
             singleItemMenu
@@ -868,15 +872,26 @@ struct ItemContextMenu: View {
 
     @ViewBuilder
     private var singleItemMenu: some View {
+        if item.isTrashed {
+            Button("Put Back") { Task { await model.restore([item.id]) } }
+            Button("Delete Permanently", role: .destructive) { Task { await model.deletePermanently([item.id]) } }
+            Divider()
+        }
         Button("Open") { actions.open(item) }.disabled(!actions.canOpen(item))
         Button("Reveal in Finder") { actions.revealInFinder(item) }.disabled(!actions.canReveal(item))
         Button("Copy") { _ = try? actions.copy(item) }
-        Divider()
-        Button("Move to Trash", role: .destructive) {
-            try? actions.trash(item)
-            Task { await model.refresh() }
+        if actions.imageURL(for: item) != nil {
+            Divider()
+            Button("Show Image in Finder") { actions.showImageInFinder(item) }
+            Button("Copy Image Path") { actions.copyImagePath(item) }
         }
-        .keyboardShortcut(.delete, modifiers: .command)
+        if !item.isTrashed {
+            Divider()
+            Button("Move to Trash", role: .destructive) {
+                Task { await model.moveToTrash([item.id]) }
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+        }
     }
 }
 
@@ -906,17 +921,60 @@ struct Thumbnail: View {
 
     @ViewBuilder
     private var placeholder: some View {
-        if item.type == .text, !item.content.isEmpty {
-            Text(item.content)
+        if item.type == .markdown, !item.content.isEmpty {
+            MarkdownView(source: item.content, compact: true)
+                .padding(14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+                .allowsHitTesting(false)
+        } else if item.type == .text, !item.content.isEmpty {
+            Text(DisplayText.capped(item.content, limit: DisplayText.card).text)
                 .font(.system(size: 11.5))
                 .foregroundStyle(Theme.secondary)
                 .lineLimit(8)
                 .padding(14)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if item.type == .file {
+            // The file's own Finder icon (by extension) and its name.
+            let ext = (item.title as NSString).pathExtension
+            VStack(spacing: 8) {
+                Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data))
+                    .resizable().frame(width: 56, height: 56)
+                Text(ext.isEmpty ? "File" : ext.uppercased())
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.tertiary)
+            }
         } else {
             Icon(item.type.icon, size: 30)
                 .foregroundStyle(Theme.tertiary)
         }
+    }
+}
+
+/// File Path property: where MiniBrain stored the file; click shows it in
+/// Finder. Big files that weren't copied show their original path.
+struct FilePathValue: View {
+    let path: String
+    let item: Item
+    let actions: ItemActions
+
+    var body: some View {
+        let stored = actions.fileURL(for: item) != nil
+        let exists = FileManager.default.fileExists(atPath: path)
+        Button { actions.revealFilePath(item) } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text((path as NSString).abbreviatingWithTildeInPath)
+                    .lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(exists ? Theme.accent : Theme.secondary)
+                if !stored {
+                    Text(exists ? "Not copied (too big) — original location" : "Not copied, and the original has moved")
+                        .font(.caption).foregroundStyle(Theme.tertiary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Show in Finder")
     }
 }
 
@@ -947,11 +1005,8 @@ struct ItemPropertiesPanel: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         PropertyRow(icon: .list, label: "Tags") { tagsValue }
-                        PropertyRow(icon: item.type.icon, label: "Kind") {
-                            Text(item.type.singularName)
-                        }
-                        if !model.customTypes.isEmpty {
-                            PropertyRow(icon: .layers, label: "Type") { customTypeMenu }
+                        PropertyRow(icon: model.customType(for: item) == nil ? item.type.icon : .layers, label: "Kind") {
+                            kindMenu
                         }
                         PropertyRow(icon: .clock, label: "Created time") {
                             Text(item.createdAt.formatted(date: .long, time: .shortened))
@@ -961,13 +1016,23 @@ struct ItemPropertiesPanel: View {
                                 run { try model.saveNote(new, for: item.id) }
                             }
                         }
-                        PropertyRow(icon: .link, label: "URL") {
+                        if let path = actions.filePath(for: item) {
+                            PropertyRow(icon: .folder, label: "File Path") { FilePathValue(path: path, item: item, actions: actions) }
+                        }
+                        if item.type == .file, let size = item.meta["byte_size"]?.numberValue {
+                            PropertyRow(icon: .hardDrive, label: "Size") {
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+                                     + (item.meta["stored"]?.boolValue == false ? " · not copied (too big)" : ""))
+                            }
+                        }
+                        PropertyRow(icon: .link, label: model.customType(for: item)?.urlField?.name ?? "URL") {
                             InlineURLField(value: item.url ?? item.meta["source_url"]?.stringValue ?? "") { raw in
                                 try model.setURL(raw, for: item.id)
                             }
                         }
                         if let type = model.customType(for: item) {
-                            ForEach(type.fields) { field in
+                            // The Link/URL field is the row above, not a second row.
+                            ForEach(type.fields.filter { $0.id != type.urlField?.id }) { field in
                                 PropertyRow(icon: field.kind.icon, label: field.name, alignTop: field.kind == .largeText) {
                                     fieldValue(field)
                                 }
@@ -1005,11 +1070,15 @@ struct ItemPropertiesPanel: View {
                 .disabled(!actions.canReveal(item)).help("Reveal in Finder")
             Button { _ = try? actions.copy(item) } label: { Icon(.copy, size: 16) }
                 .help("Copy")
-            Button {
-                try? actions.trash(item)
-                Task { await model.refresh() }
-            } label: { Icon(.trash, size: 16) }
-                .help("Move to Trash (⌘⌫)")
+            if item.isTrashed {
+                Button { Task { await model.restore([item.id]) } } label: { Icon(.rotateCcw, size: 16) }
+                    .help("Put Back")
+                Button { Task { await model.deletePermanently([item.id]) } } label: { Icon(.trash, size: 16) }
+                    .help("Delete Permanently (⌘⌫)")
+            } else {
+                Button { Task { await model.moveToTrash([item.id]) } } label: { Icon(.trash, size: 16) }
+                    .help("Move to Trash (⌘⌫)")
+            }
         }
         .buttonStyle(.plain)
         .font(.system(size: 14))
@@ -1045,10 +1114,13 @@ struct ItemPropertiesPanel: View {
         }
     }
 
-    private var customTypeMenu: some View {
+    /// Kind: the custom kind (Products) or the built-in one (Image). Picking
+    /// the built-in kind removes the custom kind; it can't turn an image
+    /// into a link.
+    private var kindMenu: some View {
         Menu {
-            Button("None") { run { try model.assignCustomType(nil, to: item.id) } }
-            Divider()
+            Button(item.type.singularName) { run { try model.assignCustomType(nil, to: item.id) } }
+            if !model.customTypes.isEmpty { Divider() }
             ForEach(model.customTypes) { type in
                 Button(type.name) { run { try model.assignCustomType(type.id, to: item.id) } }
             }
@@ -1056,7 +1128,7 @@ struct ItemPropertiesPanel: View {
             if let type = model.customType(for: item) {
                 TagChip(name: type.name)
             } else {
-                Text("Empty").foregroundStyle(Theme.tertiary)
+                Text(item.type.singularName).foregroundStyle(Theme.primary)
             }
         }
         .menuStyle(.button)
@@ -1087,9 +1159,9 @@ struct ItemPropertiesPanel: View {
                     } label: { Label(kind.title, systemImage: kind.symbol) }
                 }
             } else if model.customTypes.isEmpty {
-                Text("Create a type in Settings › Types to add properties")
+                Text("Create a kind in Settings › Kinds to add properties")
             } else {
-                Section("Choose a type first") {
+                Section("Choose a kind first") {
                     ForEach(model.customTypes) { type in
                         Button(type.name) { run { try model.assignCustomType(type.id, to: item.id) } }
                     }
@@ -1129,6 +1201,11 @@ struct ItemPropertiesPanel: View {
             EmptyView()
         case .text:
             if !item.content.isEmpty { contentText }
+        case .markdown:
+            MarkdownSection(item: item) { text in try model.saveMarkdown(text, for: item.id) }
+                .padding(.top, 14)
+        case .file:
+            EmptyView()
         }
     }
 
@@ -1143,17 +1220,25 @@ struct ItemPropertiesPanel: View {
             canRemove: item.meta[ItemEditor.customPreviewKey]?.boolValue == true,
             onImage: { data in run { try model.setImage(data, for: item.id) } },
             onRemove: { run { try model.removeImage(for: item.id) } },
-            onOpen: { actions.openPicture(item) })
+            onOpen: { actions.openPicture(item) },
+            onShowInFinder: actions.imageURL(for: item) == nil ? nil : { actions.showImageInFinder(item) },
+            onCopyPath: actions.imageURL(for: item) == nil ? nil : { actions.copyImagePath(item) })
             .padding(.bottom, item.type == .text && !item.content.isEmpty ? 4 : 0)
     }
 
     private var contentText: some View {
-        Text(item.content)
-            .font(.system(size: 14))
-            .lineSpacing(3)
-            .textSelection(.enabled)
-            .foregroundStyle(Theme.primary)
-            .padding(.top, 12)
+        let (shown, hidden) = DisplayText.capped(item.content, limit: DisplayText.panel)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(shown)
+                .font(.system(size: 14))
+                .lineSpacing(3)
+                .textSelection(.enabled)
+                .foregroundStyle(Theme.primary)
+            if hidden > 0 {
+                Text(DisplayText.hiddenNote(hidden)).font(.caption).foregroundStyle(Theme.tertiary)
+            }
+        }
+        .padding(.top, 12)
     }
 
     private func save(_ value: String, _ field: FieldDefinition) {
@@ -1226,7 +1311,7 @@ struct MultiSelectionPanel: View {
                             }
                         }
                         if !model.customTypes.isEmpty {
-                            PropertyRow(icon: .layers, label: "Set type") {
+                            PropertyRow(icon: .layers, label: "Set kind") {
                                 Menu {
                                     Button("None") { run { try model.assignCustomTypeToSelected(nil) } }
                                     Divider()
@@ -1239,15 +1324,21 @@ struct MultiSelectionPanel: View {
                         }
                     }
                     HStack {
-                        Button("Move \(items.count) Items to Trash", role: .destructive) {
-                            run { try model.trashSelected() }
-                            Task { await model.refresh() }
+                        if model.showingTrash {
+                            Button("Put Back") { Task { await model.restore(model.selectedIDs) } }
+                            Button("Delete \(items.count) Permanently", role: .destructive) {
+                                Task { await model.deletePermanently(model.selectedIDs) }
+                            }
+                        } else {
+                            Button("Move \(items.count) Items to Trash", role: .destructive) {
+                                Task { await model.moveToTrash(model.selectedIDs) }
+                            }
                         }
                         Spacer()
                         Button("Deselect All") { model.clearSelection() }
                     }
                     if let errorText { Text(errorText).font(.caption).foregroundStyle(.orange) }
-                    Text("⌘-click to add or remove items, ⇧-click for a range, ⌘A selects all, ⌘⌫ moves to Trash, Esc clears.")
+                    Text("⌘-click to add or remove items, ⇧-click for a range, ⌘A selects all, ⌘⌫ moves to Trash (in Trash: deletes permanently), Esc clears.")
                         .font(.caption)
                         .foregroundStyle(Theme.tertiary)
                 }

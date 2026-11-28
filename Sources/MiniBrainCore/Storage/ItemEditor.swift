@@ -7,6 +7,7 @@ public enum ItemEditError: Error, Equatable, LocalizedError {
     case urlRequired
     case invalidImage
     case cannotRemoveImage
+    case notMarkdown
 
     public var errorDescription: String? {
         switch self {
@@ -14,6 +15,7 @@ public enum ItemEditError: Error, Equatable, LocalizedError {
         case .urlRequired: "A link needs a URL."
         case .invalidImage: "That file isn't an image."
         case .cannotRemoveImage: "An image item's picture can be replaced, not removed."
+        case .notMarkdown: "Only MD items have Markdown to edit."
         }
     }
 }
@@ -40,6 +42,28 @@ public struct ItemEditor: Sendable {
     }
 
     // MARK: - URL
+
+    /// Replaces a Markdown item's source (search follows via the FTS
+    /// trigger; the embedding is refreshed in the background).
+    @discardableResult
+    public func setMarkdown(_ markdown: String, for itemID: String) throws -> Item {
+        let now = clock.now
+        var queued = false
+        let item: Item = try database.writer.write { db in
+            guard var item = try Item.fetchOne(db, key: itemID) else { throw MiniBrainError.notFound(itemID) }
+            guard item.type == .markdown else { throw ItemEditError.notMarkdown }
+            guard item.content != markdown else { return item }
+            item.content = markdown
+            item.updatedAt = now
+            try item.update(db)
+            try EnrichmentQueue.enqueue(itemID: item.id, kind: .embedding, now: now, in: db)
+            queued = true
+            return item
+        }
+        if queued { notifier?.enrichmentJobsAvailable() }
+        Log.shared.info("markdown edited item=\(itemID) chars=\(markdown.count)", "library")
+        return item
+    }
 
     /// Validates and saves a URL. Links need one and re-fetch their preview
     /// when it changes; other items may clear it.

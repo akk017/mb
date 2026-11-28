@@ -20,7 +20,7 @@ public struct QueryParser: Sendable {
         self.customTypeExists = customTypeExists
     }
 
-    static let filterKeys: Set<String> = ["type", "tag", "after", "before", "color"]
+    static let filterKeys: Set<String> = ["kind", "type", "tag", "after", "before", "color"]
 
     public func parse(_ input: String) throws -> SearchQuery {
         var query = SearchQuery()
@@ -50,7 +50,7 @@ public struct QueryParser: Sendable {
         let key = rawKey.lowercased()
         guard Self.filterKeys.contains(key), !value.isEmpty else { return nil }
         switch key {
-        case "type":
+        case "kind", "type": // `kind:` is the name now; `type:` still works
             // A custom type with this exact name wins over built-in aliases.
             if customTypeExists(value) { return .customType(value) }
             guard let type = Self.itemType(value) else {
@@ -79,6 +79,8 @@ public struct QueryParser: Sendable {
         case "link", "url", "bookmark": return .link
         case "image", "img", "photo", "picture", "screenshot": return .image
         case "pdf", "document", "doc": return .pdf
+        case "md", "markdown", "mdown": return .markdown
+        case "file", "attachment": return .file
         default: return nil
         }
     }

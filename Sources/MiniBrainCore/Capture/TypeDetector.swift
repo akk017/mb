@@ -7,8 +7,49 @@ import Foundation
 /// only an http(s) URL (or a schemeless web address like www.x.com/…) becomes a link.
 public enum TypeDetector {
     public static let maxTitleLength = 80
+    /// Text bigger than this is saved as a file (nothing cut off) …
+    public static let maxTextBytes = 2_000_000
+    /// … with this much of it indexed for search.
+    public static let maxIndexedTextBytes = 1_000_000
 
     public static func detect(_ payload: CapturePayload) throws -> DetectedCapture {
+        var detected = try detectContent(payload)
+        if detected.type == .text, detected.content.utf8.count > maxTextBytes {
+            detected = hugeTextAsFile(detected, payload: payload)
+        }
+        if let path = payload.originalPath, [.pdf, .image, .markdown, .file, .text].contains(detected.type) {
+            detected.meta[Item.originalPathKey] = .string(path)
+        }
+        return detected
+    }
+
+    /// A huge paste/drop (e.g. a 157 MB HTML page) is stored as a .txt/.html
+    /// file; a prefix stays searchable. Showing it as text froze/crashed layout.
+    static func hugeTextAsFile(_ text: DetectedCapture, payload: CapturePayload) -> DetectedCapture {
+        let isHTML = payload.html.map { !$0.isEmpty } ?? false
+        let data = Data((isHTML ? payload.html! : text.content).utf8)
+        let ext = isHTML ? "html" : "txt"
+        var name = payload.suggestedName ?? text.title
+        if (name as NSString).pathExtension.isEmpty { name += "." + ext }
+        var meta = text.meta
+        meta["file_name"] = .string(name)
+        meta["byte_size"] = .number(Double(data.count))
+        meta["stored"] = .bool(true)
+        return DetectedCapture(type: .file, title: name.truncated(maxTitleLength),
+                               content: prefix(text.content, bytes: maxIndexedTextBytes),
+                               url: text.url, data: data, fileExtension: ext, meta: meta)
+    }
+
+    /// The longest prefix of `s` within `bytes` UTF-8 bytes.
+    static func prefix(_ s: String, bytes: Int) -> String {
+        guard s.utf8.count > bytes else { return s }
+        var end = s.utf8.index(s.utf8.startIndex, offsetBy: bytes)
+        // Step back to a character boundary.
+        while end > s.startIndex, end.samePosition(in: s) == nil { end = s.utf8.index(before: end) }
+        return String(s[..<end])
+    }
+
+    static func detectContent(_ payload: CapturePayload) throws -> DetectedCapture {
         if let pdf = payload.pdfData, !pdf.isEmpty {
             return DetectedCapture(
                 type: .pdf, title: payload.suggestedName.map(stripExtension) ?? "PDF document",
@@ -22,6 +63,22 @@ public enum TypeDetector {
                 type: .image, title: payload.suggestedName.map(stripExtension) ?? "Image",
                 content: "", url: payload.url.flatMap { $0.isFileURL ? nil : $0.absoluteString },
                 data: image, fileExtension: ext, meta: meta)
+        }
+        if let file = payload.file {
+            let ext = (file.name as NSString).pathExtension.lowercased()
+            return DetectedCapture(
+                type: .file, title: file.name.truncated(maxTitleLength), content: file.text ?? "",
+                url: nil, data: file.data, fileExtension: ext.isEmpty ? nil : ext,
+                meta: ["file_name": .string(file.name), "byte_size": .number(Double(file.byteSize)),
+                       "stored": .bool(file.data != nil)])
+        }
+        if let markdown = payload.markdown {
+            guard !markdown.isBlank else { throw MiniBrainError.emptyPayload }
+            let heading = markdownTitle(markdown)
+            return DetectedCapture(
+                type: .markdown,
+                title: (heading ?? payload.suggestedName.map(stripExtension) ?? title(fromText: markdown)).truncated(maxTitleLength),
+                content: markdown, url: nil, data: nil, fileExtension: nil, meta: ["format": "markdown"])
         }
         if let url = payload.url {
             guard !url.isFileURL else { throw MiniBrainError.unsupportedPayload }
@@ -49,6 +106,19 @@ public enum TypeDetector {
                 data: nil, fileExtension: nil, meta: [:])
         }
         throw payload.isEmpty ? MiniBrainError.emptyPayload : MiniBrainError.unsupportedPayload
+    }
+
+    /// The first `# Heading` (any level) of a Markdown document, without the #s.
+    static func markdownTitle(_ markdown: String) -> String? {
+        var inFence = false
+        for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("```") || t.hasPrefix("~~~") { inFence.toggle(); continue }
+            guard !inFence, t.hasPrefix("#") else { continue }
+            let text = t.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces)
+            if t.prefix(while: { $0 == "#" }).count <= 6, !text.isEmpty { return text }
+        }
+        return nil
     }
 
     static func link(_ url: URL, title: String?) -> DetectedCapture {

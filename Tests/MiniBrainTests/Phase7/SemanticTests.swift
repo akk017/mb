@@ -31,7 +31,8 @@ func embedAll(_ env: TestEnv, _ embedder: any Embedder) async throws {
     try env.write { db in
         for item in items { try EnrichmentQueue.enqueue(itemID: item.id, kind: .embedding, now: env.clock.now, in: db) }
     }
-    #expect(await worker.runPending() == items.count)
+    // Items in Trash wait (their jobs run after Put Back).
+    #expect(await worker.runPending() == items.filter { !$0.isTrashed }.count)
 }
 
 func unit(_ index: Int, _ dim: Int = EmbeddingConfig.dimension) -> [Float] {

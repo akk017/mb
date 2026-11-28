@@ -61,7 +61,24 @@ public struct LibraryFilters: Equatable, Sendable {
 @Observable
 public final class LibraryViewModel {
     public var searchText = "" { didSet { if searchText != oldValue { scheduleSearch() } } }
-    public var filters = LibraryFilters() { didSet { if filters != oldValue { scheduleSearch(immediate: true) } } }
+    public var filters = LibraryFilters() {
+        didSet {
+            guard filters != oldValue else { return }
+            showingTrash = false // any filter row leaves Trash
+            scheduleSearch(immediate: true)
+        }
+    }
+    /// Sidebar › Trash: list trashed items instead of searching.
+    public var showingTrash = false {
+        didSet { if showingTrash != oldValue { clearSelection(); scheduleSearch(immediate: true) } }
+    }
+    public private(set) var trashCount = 0
+
+    /// Sidebar › All Items.
+    public func showAllItems() {
+        showingTrash = false
+        filters = LibraryFilters()
+    }
     public private(set) var results: [SearchResult] = []
     public private(set) var totalItemCount = 0
     public private(set) var allTags: [String] = []
@@ -109,7 +126,7 @@ public final class LibraryViewModel {
 
     /// No items at all (onboarding empty state) vs. a query with no hits.
     public var showsEmptyLibrary: Bool { totalItemCount == 0 }
-    public var showsNoResults: Bool { totalItemCount > 0 && results.isEmpty && !isSearching }
+    public var showsNoResults: Bool { totalItemCount > 0 && results.isEmpty && !isSearching && !showingTrash }
 
     /// The single selected item (nil when nothing or several are selected).
     public var selectedItem: Item? {
@@ -161,9 +178,53 @@ public final class LibraryViewModel {
 
     // MARK: - Bulk actions
 
+    /// Files store for permanent deletes (images/PDFs/covers go with their item).
+    @ObservationIgnored public var blobs: BlobStore?
+
+    /// Moves the selected items to Trash.
     public func trashSelected() throws {
         for id in selectedIDs { try repository.trash(id) }
         clearSelection()
+    }
+
+    /// Delete (right-click / button / ⌘⌫): to Trash at once, no dialog.
+    public func moveToTrash(_ ids: Set<String>) async {
+        await mutate(ids, "moved to trash") { for id in ids { try repository.trash(id) } }
+    }
+
+    /// Trash › Put Back.
+    public func restore(_ ids: Set<String>) async {
+        await mutate(ids, "restored") { for id in ids { try repository.restore(id) } }
+        itemEditor?.notifier?.enrichmentJobsAvailable() // their waiting jobs can run now
+    }
+
+    /// Trash › Delete Permanently: the item and its files.
+    public func deletePermanently(_ ids: Set<String>) async {
+        await mutate(ids, "deleted permanently") { try repository.deletePermanently(Array(ids), blobs: blobs) }
+    }
+
+    /// Trash › Empty Trash.
+    public func emptyTrash() async {
+        let ids = Set(((try? repository.fetchTrashed()) ?? []).map(\.id))
+        await deletePermanently(ids)
+    }
+
+    /// ⌘⌫: in Trash deletes permanently, elsewhere moves to Trash.
+    public func deleteSelectionForKey() async {
+        if showingTrash { await deletePermanently(selectedIDs) } else { await moveToTrash(selectedIDs) }
+    }
+
+    private func mutate(_ ids: Set<String>, _ verb: String, _ change: () throws -> Void) async {
+        guard !ids.isEmpty else { return }
+        do {
+            try change()
+            let kept = selectedIDs.subtracting(ids)
+            setSelection(kept, primary: selectedItemID.flatMap { kept.contains($0) ? $0 : nil } ?? kept.first)
+            Log.shared.info("\(ids.count) item(s) \(verb)", "library")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        await refresh()
     }
 
     public func addTagToSelected(_ name: String) throws {
@@ -203,12 +264,14 @@ public final class LibraryViewModel {
             filters.customType = nil // type was deleted or renamed
         }
         let query = queryString
+        let trash = showingTrash
         isSearching = true
         searchCount += 1
         defer { isSearching = false }
         do {
-            let found = try await search.results(for: query, limit: limit)
-            guard query == queryString else { return } // stale
+            let found = trash ? try trashedResults() : try await search.results(for: query, limit: limit)
+            guard query == queryString, trash == showingTrash else { return } // stale
+            trashCount = try repository.trashedCount()
             results = found
             errorMessage = nil
             totalItemCount = try repository.count()
@@ -228,6 +291,17 @@ public final class LibraryViewModel {
     }
 
     public func refresh() async { await performSearch() }
+
+    /// Trashed items, newest trashed first, filtered by the search text.
+    private func trashedResults() throws -> [SearchResult] {
+        let text = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try repository.fetchTrashed()
+            .filter { item in
+                text.isEmpty || [item.title, item.content, item.note, item.url ?? ""]
+                    .contains { $0.localizedCaseInsensitiveContains(text) }
+            }
+            .map { SearchResult(item: $0) }
+    }
 
     @ObservationIgnored private var pendingRefresh: Task<Void, Never>?
     /// The scheduled refresh, if any (tests await it instead of polling).
@@ -293,6 +367,12 @@ public final class LibraryViewModel {
     public func setURL(_ raw: String, for itemID: String) throws {
         guard let itemEditor else { return }
         replace(try itemEditor.setURL(raw, for: itemID))
+    }
+
+    /// Saves an MD item's Markdown (from the panel's editor).
+    public func saveMarkdown(_ markdown: String, for itemID: String) throws {
+        guard let itemEditor else { return }
+        replace(try itemEditor.setMarkdown(markdown, for: itemID))
     }
 
     /// Replaces an image item's picture, or sets a cover on any other item.

@@ -14,7 +14,7 @@ enum LibraryKeyCommand: Equatable {
         let mods = modifiers.intersection([.command, .option, .control, .shift])
         if mods == .command, characters?.lowercased() == "a" { return .selectAll }
         if mods.isEmpty, Int(keyCode) == kVK_Escape { return .clearSelection }
-        // ⌘⌫ moves to Trash (as in Finder). Plain ⌫ never deletes items.
+        // ⌘⌫ deletes the selection (after confirming). Plain ⌫ never deletes items.
         if mods == .command, Int(keyCode) == kVK_Delete || Int(keyCode) == kVK_ForwardDelete { return .trashSelection }
         return nil
     }
@@ -76,10 +76,10 @@ struct LibraryKeyHandler: NSViewRepresentable {
 /// Rotating example queries for the empty search box.
 enum SearchHints {
     static func examples(customTypes: [String], tags: [String]) -> [String] {
-        var hints = ["Search everything…", "Try  type:image", "Try  tag:\(tags.first ?? "design")",
+        var hints = ["Search everything…", "Try  kind:image", "Try  tag:\(tags.first ?? "design")",
                      "Try  color:red", "Try  “exact phrase”", "Try  after:2025-01-01", "Try  meta.price<100"]
         if let type = customTypes.first {
-            hints.insert("Try  type:\(type.contains(" ") ? "\"\(type)\"" : type)", at: 2)
+            hints.insert("Try  kind:\(type.contains(" ") ? "\"\(type)\"" : type)", at: 2)
         }
         return hints
     }

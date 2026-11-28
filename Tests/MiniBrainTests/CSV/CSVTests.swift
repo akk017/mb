@@ -153,14 +153,14 @@ private struct CSVFixture {
         let items = try f.env.repo.fetchAll()
         let text = try f.exporter.export(items, type: f.products)
         let rows = CSV.parse(text)
-        #expect(rows[0] == ["title", "kind", "url", "text", "note", "tags", "image", "type", "created_at", "id",
-                            "Price", "Buy Link", "Description"])
+        #expect(rows[0] == ["title", "kind", "url", "text", "note", "tags", "image", "created_at", "id",
+                            "Price", "Buy Link", "Description"]) // kind = custom kind name (was a separate "type" column)
         let sony = try #require(rows.first { $0.first == "Sony" })
         #expect(sony[2] == "https://amazon.com/dp/1")
         #expect(sony[4] == "Gift, maybe")
         #expect(sony[5] == "audio; wishlist")
-        #expect(sony[7] == "Products")
-        #expect(sony[10] == "349")
+        #expect(sony[1] == "Products")
+        #expect(sony[9] == "349")
 
         // Re-import the export into a fresh library: same items.
         let g = try CSVFixture()

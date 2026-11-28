@@ -9,13 +9,23 @@ public struct CapturePayload: Equatable, Sendable {
     public var html: String?
     public var imageData: Data?
     public var pdfData: Data?
+    /// Markdown source (a dropped .md file, or API/CSV `markdown`).
+    public var markdown: String?
+    /// Any other file (Files kind).
+    public var file: FileAttachment?
+    /// Where the dropped file lives on disk (shown as File Path).
+    public var originalPath: String?
     /// File name hint (e.g. from a dragged file) used for the title.
     public var suggestedName: String?
 
     public init(
         url: URL? = nil, plainText: String? = nil, html: String? = nil,
-        imageData: Data? = nil, pdfData: Data? = nil, suggestedName: String? = nil
+        imageData: Data? = nil, pdfData: Data? = nil, markdown: String? = nil, file: FileAttachment? = nil,
+        suggestedName: String? = nil, originalPath: String? = nil
     ) {
+        self.markdown = markdown
+        self.file = file
+        self.originalPath = originalPath
         self.url = url
         self.plainText = plainText
         self.html = html
@@ -32,7 +42,24 @@ public struct CapturePayload: Equatable, Sendable {
 
     public var isEmpty: Bool {
         url == nil && (plainText ?? "").isEmpty && (html ?? "").isEmpty
-            && (imageData ?? Data()).isEmpty && (pdfData ?? Data()).isEmpty
+            && (imageData ?? Data()).isEmpty && (pdfData ?? Data()).isEmpty && (markdown ?? "").isEmpty && file == nil
+    }
+}
+
+/// A file for the Files kind. `data` is nil when it's too big to copy
+/// (then only its path is kept).
+public struct FileAttachment: Equatable, Sendable {
+    public var name: String
+    public var data: Data?
+    public var byteSize: Int
+    /// UTF-8 text inside (for search), when small and readable.
+    public var text: String?
+
+    public init(name: String, data: Data?, byteSize: Int, text: String? = nil) {
+        self.name = name
+        self.data = data
+        self.byteSize = byteSize
+        self.text = text
     }
 }
 

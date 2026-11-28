@@ -82,7 +82,7 @@ public enum CSV {
 /// field names. Export-only columns (kind, created_at, id) are ignored.
 public struct CSVImporter: Sendable {
     public enum Role: Hashable, Sendable, CustomStringConvertible {
-        case title, url, text, note, tags, image, type
+        case title, url, text, note, tags, image, type, markdown
         case field(String)
         case ignored
 
@@ -94,7 +94,8 @@ public struct CSVImporter: Sendable {
             case .note: "Note"
             case .tags: "Tags"
             case .image: "Image"
-            case .type: "Type"
+            case .type: "Kind"
+            case .markdown: "Markdown"
             case .field(let name): name
             case .ignored: "Ignored"
             }
@@ -214,10 +215,11 @@ public struct CSVImporter: Sendable {
         case "title", "name": return .title
         case "url", "link", "website": return .url
         case "text", "content", "body": return .text
+        case "markdown", "md": return .markdown
         case "note", "notes": return .note
         case "tags", "tag": return .tags
         case "image", "image_path", "picture", "photo", "cover": return .image
-        case "type", "custom_type": return fixedType == nil ? .type : .ignored
+        case "kind", "type", "custom_type": return fixedType == nil ? .type : .ignored
         default:
             if fixedType == nil, allTypes.contains(where: { ItemInputService.findField(header, in: $0) != nil }) {
                 return .field(header) // resolved against each row's type
@@ -230,6 +232,7 @@ public struct CSVImporter: Sendable {
         var input: [String: Any] = [:]
         var fields: [String: Any] = [:]
         var rowType = fixedType
+        var builtInKind: ItemType?
         for (i, column) in columns.enumerated() where i < cells.count {
             let value = cells[i].trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty else { continue }
@@ -237,19 +240,28 @@ public struct CSVImporter: Sendable {
             case .title: input["title"] = value
             case .url: input["url"] = value
             case .text: input["text"] = cells[i]
+            case .markdown: input["markdown"] = cells[i]
             case .note: input["note"] = cells[i]
             case .image: input["image_path"] = value
             case .tags:
                 input["tags"] = value.split(whereSeparator: { ",;|".contains($0) })
                     .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             case .type:
-                guard let type = ItemInputService.findType(value, in: allTypes) else {
-                    throw ItemInputError(404, "Unknown type '\(value)'")
+                if let type = ItemInputService.findType(value, in: allTypes) {
+                    rowType = type
+                } else if let kind = QueryParser.itemType(value) {
+                    builtInKind = kind
+                } else {
+                    // Built-in kinds (image, link, …) come from the content itself.
+                    throw ItemInputError(404, "Unknown kind '\(value)'")
                 }
-                rowType = type
             case .field(let name): fields[name] = value
             case .ignored: break
             }
+        }
+        // kind = markdown: the text column is the Markdown source.
+        if builtInKind == .markdown, input["markdown"] == nil, let text = input.removeValue(forKey: "text") {
+            input["markdown"] = text
         }
         if let rowType {
             input["type"] = rowType.id
@@ -264,7 +276,9 @@ public struct CSVImporter: Sendable {
 /// Items → CSV: built-in columns, then one column per custom field. The image
 /// column holds the stored file's path, so an export can be re-imported.
 public struct CSVExporter: Sendable {
-    public static let baseColumns = ["title", "kind", "url", "text", "note", "tags", "image", "type", "created_at", "id"]
+    /// `kind` = the custom kind's name (e.g. Products), else the built-in
+    /// kind (text, link, image, pdf). Re-importable.
+    public static let baseColumns = ["title", "kind", "url", "text", "note", "tags", "image", "created_at", "id"]
 
     public let repository: ItemRepository
     public let customTypes: CustomTypeRepository
@@ -281,7 +295,8 @@ public struct CSVExporter: Sendable {
         let types = Dictionary(try customTypes.all().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var fieldNames: [String] = []
         let sources = type.map { [$0] } ?? items.compactMap { $0.customTypeID.flatMap { types[$0] } }
-        for t in sources { for f in t.fields where !fieldNames.contains(f.name) { fieldNames.append(f.name) } }
+        // The Link/URL field is the url column, not a column of its own.
+        for t in sources { for f in t.fields where f.id != t.urlField?.id && !fieldNames.contains(f.name) { fieldNames.append(f.name) } }
 
         let tags = try repository.tags(forItems: items.map(\.id))
         let iso = ISO8601DateFormatter()
@@ -294,9 +309,9 @@ public struct CSVExporter: Sendable {
                 return ""
             }()
             var row = [
-                item.title, item.type.rawValue, item.url ?? "", item.type == .text ? item.content : "",
+                item.title, itemType?.name ?? item.type.rawValue, item.url ?? "", item.type == .text || item.type == .markdown ? item.content : "",
                 item.note, (tags[item.id] ?? []).map(\.name).joined(separator: "; "), image,
-                itemType?.name ?? "", iso.string(from: item.createdAt), item.id,
+                iso.string(from: item.createdAt), item.id,
             ]
             for name in fieldNames {
                 let field = itemType?.fields.first { $0.name == name }

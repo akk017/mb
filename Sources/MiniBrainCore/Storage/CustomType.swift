@@ -55,6 +55,12 @@ public struct CustomType: Codable, Equatable, Hashable, Identifiable, Sendable, 
         fields.first { $0.kind == .text && ["name", "title"].contains($0.name.trimmingCharacters(in: .whitespaces).lowercased()) }
     }
 
+    /// A Web Link field called "Link", "URL" or "Website" *is* the item's URL:
+    /// its value lives in `Item.url`, never in the field values.
+    public var urlField: FieldDefinition? {
+        fields.first { $0.kind == .webLink && ["link", "url", "website"].contains($0.name.trimmingCharacters(in: .whitespaces).lowercased()) }
+    }
+
     /// Normalizes a web-link value: adds https:// when no scheme is given.
     /// Returns nil when it can't be an http(s) URL.
     public static func webURL(from raw: String) -> URL? {
@@ -68,14 +74,15 @@ public struct CustomType: Codable, Equatable, Hashable, Identifiable, Sendable, 
     }
 
     /// Initial field values for a newly captured item: a field named
-    /// name/title gets the title; the first web-link field gets the URL.
+    /// name/title gets the title; without a URL field (which reads the item's
+    /// URL directly) the first web-link field gets the URL.
     public func prefilledValues(for item: Item) -> [String: String] {
         var values: [String: String] = [:]
         if let titleField = fields.first(where: { $0.kind != .webLink && ["name", "title"].contains($0.name.lowercased()) }),
            !item.title.isEmpty {
             values[titleField.id] = item.title
         }
-        if let url = item.url ?? item.meta["source_url"]?.stringValue,
+        if urlField == nil, let url = item.url ?? item.meta["source_url"]?.stringValue,
            let linkField = fields.first(where: { $0.kind == .webLink }) {
             values[linkField.id] = url
         }
@@ -229,10 +236,74 @@ public struct CustomTypeRepository: Sendable {
                 item.title = name
                 if let field = type?.nameField { cleaned[field.id] = name }
             }
+            // The URL field is the item's URL: store it there, once.
+            if let field = type?.urlField, let raw = cleaned.removeValue(forKey: field.id) {
+                guard let url = WebURL.normalize(raw) else { throw ItemEditError.invalidURL(raw) }
+                item.url = url.absoluteString
+                if item.type == .link { item.meta["host"] = url.host.map { .string($0) } }
+            }
             item.fieldValues = cleaned
             item.updatedAt = now
             try item.update(db)
             return item
+        }
+    }
+
+    // MARK: - One-time merge of URL fields into Item.url
+
+    public struct URLFieldMergeReport: Sendable, Equatable {
+        public struct Dropped: Sendable, Equatable {
+            public let itemID: String
+            public let value: String
+            public let keptURL: String
+        }
+        /// Link copied into an empty URL.
+        public var moved = 0
+        /// Link that isn't a web address, appended to the note ("Link: …").
+        public var movedToNote = 0
+        /// Link removed because the item already had a URL (as asked).
+        public var droppedDuplicates: [Dropped] = []
+        public var changed: Int { moved + movedToNote + droppedDuplicates.count }
+    }
+
+    /// True when some item still keeps a value in its type's URL field.
+    public func needsURLFieldMerge() throws -> Bool {
+        try database.writer.read { db in
+            for type in try CustomType.fetchAll(db) {
+                guard let field = type.urlField else { continue }
+                for item in try Item.filter(Item.Columns.customTypeID == type.id).fetchAll(db)
+                where !(item.fieldValues[field.id] ?? "").isBlank { return true }
+            }
+            return false
+        }
+    }
+
+    /// URL kept if present; Link moved into an empty URL; Link deleted when
+    /// both exist. A Link that isn't a web address goes to the note so it
+    /// isn't lost. Idempotent. Back up the database first.
+    @discardableResult
+    public func mergeURLFields() throws -> URLFieldMergeReport {
+        try database.writer.write { db in
+            var report = URLFieldMergeReport()
+            for type in try CustomType.fetchAll(db) {
+                guard let field = type.urlField else { continue }
+                for var item in try Item.filter(Item.Columns.customTypeID == type.id).fetchAll(db) {
+                    guard let raw = item.fieldValues[field.id]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !raw.isEmpty else { continue }
+                    if let url = item.url, !url.isBlank {
+                        report.droppedDuplicates.append(.init(itemID: item.id, value: raw, keptURL: url))
+                    } else if let url = WebURL.normalize(raw) {
+                        item.url = url.absoluteString
+                        report.moved += 1
+                    } else {
+                        item.note = item.note.isBlank ? "Link: \(raw)" : item.note + "\nLink: \(raw)"
+                        report.movedToNote += 1
+                    }
+                    item.fieldValues.removeValue(forKey: field.id)
+                    try item.update(db)
+                }
+            }
+            return report
         }
     }
 

@@ -3,6 +3,10 @@ import GRDB
 
 public enum ItemType: String, Codable, CaseIterable, Sendable, DatabaseValueConvertible {
     case text, link, image, pdf
+    /// Markdown document (.md): text in `content`, previewed and editable.
+    case markdown
+    /// Any other file (zip, docx, csv, …): copied into the blob store.
+    case file
 }
 
 /// One captured thing. Binary content lives in the BlobStore (`blobHash`);
@@ -94,6 +98,9 @@ public struct Item: Codable, Equatable, Identifiable, Sendable, FetchableRecord,
         container[CodingKeys.trashedAt] = trashedAt
         if let customTypeID { container[CodingKeys.customTypeID] = customTypeID }
     }
+
+    /// Where a dropped file came from (`meta.original_path`): the File Path property.
+    public static let originalPathKey = "original_path"
 
     /// Field values of the item's custom type, keyed by field id.
     public var fieldValues: [String: String] {

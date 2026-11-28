@@ -121,7 +121,7 @@ public final class LocalAPIController {
         mb.add(type="Products", title="Sony WH-1000XM5",
                url="amazon.com/dp/B09XS7JWHH", image="headphones.jpg",
                fields={"Price": 349}, tags=["audio"])
-        print(mb.search("type:Products"))
+        print(mb.search("kind:Products"))
         """
     }
 
@@ -154,7 +154,7 @@ struct LocalAPISettingsTab: View {
         Form {
             Section {
                 Toggle("Enable local API", isOn: Binding(get: { controller.isEnabled }, set: { controller.setEnabled($0) }))
-                Text("Lets scripts on this Mac (Python, shell, Shortcuts) add and search items, including custom types. Only reachable from this Mac (127.0.0.1); every request needs the token below.")
+                Text("Lets scripts on this Mac (Python, shell, Shortcuts) add and search items, including custom kinds. Only reachable from this Mac (127.0.0.1); every request needs the token below.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 status
@@ -200,7 +200,7 @@ struct LocalAPISettingsTab: View {
             Section("Use it from Python") {
                 snippet(controller.pythonSnippet, id: "python")
                 HStack {
-                    Text("Endpoints: GET /types · POST /items · GET /items?q= · GET /items/{id} · GET /health")
+                    Text("Endpoints: GET /kinds · POST /items · GET /items?q= · GET /items/{id} · GET /health")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if let client = Bundle.main.url(forResource: "minibrain", withExtension: "py") {

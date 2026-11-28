@@ -190,7 +190,7 @@ struct APIFixture {
 
     static let badCases: [BadCase] = [
         BadCase(json: #"{"url": "hello world"}"#, status: 400, message: "valid web address"),
-        BadCase(json: #"{"type": "Gadgets", "title": "x"}"#, status: 404, message: "Unknown type 'Gadgets'"),
+        BadCase(json: #"{"type": "Gadgets", "title": "x"}"#, status: 404, message: "Unknown kind 'Gadgets'"),
         BadCase(json: #"{"type": "Products", "title": "x", "fields": {"Colour": "red"}}"#, status: 400, message: "Unknown field 'Colour'"),
         BadCase(json: #"{"title": "x", "fields": {"Price": "1"}}"#, status: 400, message: "fields need a type"),
         BadCase(json: #"{"type": "Products", "title": "x", "fields": {"Buy Link": "not a link"}}"#, status: 400, message: "Buy Link"),
@@ -393,7 +393,13 @@ struct APIFixture {
                 bad = "no error"
             except minibrain.MiniBrainError as e:
                 bad = e.status
-            print(json.dumps({"types": names, "id": item["id"], "found": [i["title"] for i in found], "bad": bad}))
+            md = mb.add(markdown="# Py Notes\\n\\n- one")
+            k = mb.add(kind="Products", title="Kind Py")
+            kinds = [t["name"] for t in mb.kinds()]
+            kfound = sorted(i["title"] for i in mb.search("kind:Products"))
+            print(json.dumps({"types": names, "id": item["id"], "found": [i["title"] for i in found], "bad": bad,
+                              "kinds": kinds, "kfound": kfound, "kkind": k["kind"],
+                              "md": [md["kind"], md["title"]]}))
             """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -413,6 +419,10 @@ struct APIFixture {
         let result = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(result["types"] as? [String] == ["Products"])
         #expect(result["found"] as? [String] == ["From Python"])
+        #expect(result["kinds"] as? [String] == ["Products"])                     // kind= / kinds() / kind:
+        #expect(result["kfound"] as? [String] == ["From Python", "Kind Py"])
+        #expect(result["kkind"] as? String == "Products")
+        #expect(result["md"] as? [String] == ["markdown", "Py Notes"])
         #expect(result["bad"] as? Int == 400)
         let pyID = try #require(result["id"] as? String)
         let saved = try #require(try f.env.repo.fetch(pyID))

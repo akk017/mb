@@ -107,7 +107,7 @@ func day(_ s: String) -> Date {
 
     @Test func eachFilterSQLAndArgs() {
         let cases: [(SearchFilter, String, [DatabaseValue])] = [
-            (.type(.pdf), "items.type = ?", ["pdf".databaseValue]),
+            (.type(.pdf), "items.type = ? AND items.custom_type_id IS NULL", ["pdf".databaseValue]),
             (.tag("work"), "EXISTS (SELECT 1 FROM item_tags it JOIN tags t ON t.id = it.tag_id WHERE it.item_id = items.id AND t.name = ? COLLATE NOCASE)", ["work".databaseValue]),
             (.after(day("2024-01-01")), "items.created_at >= ?", [day("2024-01-01").databaseValue]),
             (.before(day("2024-01-01")), "items.created_at < ?", [day("2024-01-01").databaseValue]),
@@ -124,7 +124,7 @@ func day(_ s: String) -> Date {
 
     @Test func filtersCombineWithAND() {
         let q = SearchSQLBuilder.build(SearchQuery(terms: [.word("x")], filters: [.type(.image), .tag("a")]))
-        #expect(q.sql.contains("WHERE items_fts MATCH ? AND items.trashed_at IS NULL AND items.type = ? AND EXISTS ("))
+        #expect(q.sql.contains("WHERE items_fts MATCH ? AND items.trashed_at IS NULL AND items.type = ? AND items.custom_type_id IS NULL AND EXISTS ("))
         #expect(q.arguments.count == 1 + 2 + 2)
         #expect(!q.sql.contains(" OR "))
     }

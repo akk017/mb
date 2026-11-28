@@ -17,8 +17,9 @@ public struct DropBoxView: View {
                 TypeChooserView(model: model, types: types)
             case .choosingImportType(let fileName, let types):
                 TypeChooserView(model: model, types: types, title: "Import \(fileName) into…",
-                                noTypeTitle: "Import Without Type", subtitle: "One item per row",
-                                pick: { model.chooseImport($0) })
+                                noTypeTitle: "Import Without Kind", subtitle: "One item per row",
+                                pick: { model.chooseImport($0) },
+                                extra: ("Save as File", { Task { await model.saveCSVAsFile() } }))
             case .editingFields(let item, let type):
                 FieldsFormView(model: model, item: item, type: type)
             default:
@@ -81,7 +82,7 @@ public struct DropBoxView: View {
 
     private var typeZones: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Save to type")
+            Text("Save as")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Theme.secondary)
             FlowLayout(spacing: 6, lineSpacing: 6) {
@@ -237,10 +238,12 @@ struct TypeChooserView: View {
     let model: DropBoxViewModel
     let types: [CustomType]
     var title = "Save as…"
-    var noTypeTitle = "Save Without Type"
+    var noTypeTitle = "Save Without Kind"
     var subtitle: String?
     /// nil = the ⇧-drop "save into type" flow.
     var pick: ((CustomType?) -> Void)?
+    /// One more choice next to Cancel / no-kind (e.g. CSV › Save as File).
+    var extra: (title: String, action: () -> Void)?
 
     private func choose(_ type: CustomType?) {
         if let pick { pick(type) } else { Task { await model.choose(type) } }
@@ -253,7 +256,7 @@ struct TypeChooserView: View {
                 if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
             }
             if types.isEmpty {
-                Text("No custom types yet. Create one (e.g. “Products”) in Settings › Types.")
+                Text("No custom kinds yet. Create one (e.g. “Products”) in Settings › Kinds.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -288,6 +291,7 @@ struct TypeChooserView: View {
                 Button("Cancel", role: .cancel) { model.cancelChoice() }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
+                if let extra { Button(extra.title, action: extra.action) }
                 Button(noTypeTitle) { choose(nil) }
             }
             .controlSize(.small)
@@ -307,7 +311,7 @@ struct ChooserRowStyle: ButtonStyle {
     }
 }
 
-/// ⇧-drop step 2: fill the type's fields (prefilled where possible).
+/// ⇧-drop step 2: fill the kind's fields (prefilled where possible).
 struct FieldsFormView: View {
     let model: DropBoxViewModel
     let item: Item
@@ -359,6 +363,8 @@ struct FieldsFormView: View {
         .frame(width: 320)
         .onAppear {
             values = item.fieldValues
+            // The kind's Link field shows (and edits) the item's URL.
+            if let field = type.urlField, let url = item.url ?? item.meta["source_url"]?.stringValue { values[field.id] = url }
             name = type.nameField.flatMap { item.fieldValues[$0.id] } ?? item.title
             focusPanel()
             DispatchQueue.main.async { nameFocused = true }
@@ -500,8 +506,25 @@ public final class DropBoxPanel: NSPanel {
         resizeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResizeNotification, object: self, queue: .main
         ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleReposition() }
+        }
+    }
+
+    /// True while a deferred re-pin is queued (coalesces resize bursts).
+    private(set) var repositionPending = false
+    private var repositioning = false
+
+    /// Re-pins the panel after SwiftUI resized it — on the next run-loop pass,
+    /// never inside the resize. Moving the window synchronously from
+    /// didResize (inside SwiftUI's animated window sizing/layout) re-entered
+    /// layout until the stack overflowed (crash after drops).
+    func scheduleReposition() {
+        guard !repositionPending else { return }
+        repositionPending = true
+        RunLoop.main.perform { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.repositionPending = false
                 self.reposition(self.anchor)
             }
         }
@@ -557,11 +580,16 @@ public final class DropBoxPanel: NSPanel {
     /// already up elsewhere (showing); otherwise stay on its display (resizes).
     public func reposition(_ position: DropBoxPosition, followPointer: Bool = false) {
         anchor = position
+        guard !repositioning else { return } // never nested
+        repositioning = true
+        defer { repositioning = false }
         let mouse = NSEvent.mouseLocation
         let screen = (isVisible && !followPointer ? self.screen : nil)
             ?? NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
         let origin = position.origin(panelSize: frame.size, in: visible)
-        if frame.origin != origin { setFrameOrigin(origin) }
+        // Whole points, and only when it really moved (no churn from rounding).
+        let rounded = NSPoint(x: origin.x.rounded(), y: origin.y.rounded())
+        if abs(frame.origin.x - rounded.x) >= 1 || abs(frame.origin.y - rounded.y) >= 1 { setFrameOrigin(rounded) }
     }
 }

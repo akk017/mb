@@ -101,7 +101,13 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
             let env = try AppEnvironment.live(baseDirectory: AppPreferences.libraryBaseDirectory())
             environment = env
             Log.shared.info("Library at \(env.paths.baseDirectory.path)")
-            _ = try? env.repository.purgeTrash(blobs: env.blobs)
+            // Kinds: each kind's Link field becomes the item URL (backup first).
+            KindMigration.run(database: env.database, customTypes: env.customTypes,
+                              backupDirectory: env.paths.baseDirectory.appendingPathComponent("backups"))
+            // Items in Trash > 30 days are deleted, files included.
+            if let n = try? env.repository.purgeTrash(blobs: env.blobs), n > 0 {
+                Log.shared.info("purged \(n) item(s) trashed over 30 days ago")
+            }
             // Previews, titles and tags arrive after the save: refresh the
             // library as each background job finishes (coalesced).
             let onJobFinished: @Sendable (String, EnrichmentKind, Bool) -> Void = { [weak self] _, _, _ in
@@ -174,6 +180,25 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
         monitor.start()
         self.autoShow = autoShow
         self.dragMonitor = monitor
+    }
+
+    static let settingsMinSize = NSSize(width: 600, height: 420)
+
+    /// Resizable Settings window (min 600×420); its size and place are remembered.
+    static func makeSettingsWindow(_ content: some View) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: settingsMinSize),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "MiniBrain Settings"
+        window.isReleasedWhenClosed = false
+        let controller = NSHostingController(rootView: content)
+        controller.sizingOptions = [.minSize] // content sets the minimum; the user sets the size
+        window.contentViewController = controller
+        window.contentMinSize = settingsMinSize
+        window.setContentSize(settingsMinSize)
+        window.center()
+        window.setFrameAutosaveName("MiniBrainSettings")
+        return window
     }
 
     /// Clicking the Dock icon opens the Library.
@@ -271,6 +296,7 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
             if libraryWindow == nil {
                 let model = LibraryViewModel(search: env.search, repository: env.repository, customTypes: env.customTypes)
                 model.showsRecognizedText = preferences.showRecognizedText
+                model.blobs = env.blobs
                 model.itemEditor = ItemEditor(
                     database: env.database, blobs: env.blobs, notifier: env.worker,
                     optimizeImages: { AppPreferences.isImageOptimizationEnabled() })
@@ -363,15 +389,9 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
                 },
                 about: AboutInfo.current(dataDirectory: environment?.paths.baseDirectory),
                 localAPI: localAPI)
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 600, height: 420),
-                styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = "MiniBrain Settings"
-            window.isReleasedWhenClosed = false
-            window.delegate = self
             let prefs = preferences
-            window.contentViewController = NSHostingController(rootView: ThemedRoot(preferences: prefs) { view })
-            window.center()
+            let window = Self.makeSettingsWindow(ThemedRoot(preferences: prefs) { view })
+            window.delegate = self
             settingsWindow = window
         }
         settingsWindow?.makeKeyAndOrderFront(nil)

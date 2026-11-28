@@ -1,7 +1,7 @@
 # MiniBrain Python API
 
 Add, search, **import and export (CSV)** MiniBrain items from Python (or any
-language that can send HTTP), including **custom types** like `Products` with
+language that can send HTTP), including **custom kinds** like `Products` with
 their fields, tags and images.
 
 - **Client:** [`clients/python/minibrain.py`](clients/python/minibrain.py). It uses only the standard library and needs Python 3.8 or later.
@@ -21,7 +21,7 @@ their fields, tags and images.
 4. Check it:
 
    ```bash
-   python3 minibrain.py        # prints health + your custom types
+   python3 minibrain.py        # prints health + your custom kinds
    ```
 
 You don't need to copy the token anywhere. The client reads it from
@@ -39,14 +39,14 @@ import minibrain
 
 mb = minibrain.MiniBrain()
 
-# What custom types do I have?
-for t in mb.types():
+# What custom kinds do I have?
+for t in mb.kinds():
     print(t["name"], [f["name"] for f in t["fields"]])
 # Products ['Price', 'Buy Link', 'Description']
 
 # A product: a link, its picture, fields and tags
 item = mb.add(
-    type="Products",
+    kind="Products",
     title="Sony WH-1000XM5",
     url="amazon.com/dp/B09XS7JWHH",
     image="~/Pictures/headphones.jpg",
@@ -56,7 +56,7 @@ item = mb.add(
 print(item["id"], item["custom_type"], item["fields"])
 
 # Search (same syntax as the search box)
-for p in mb.search("type:Products tag:audio"):
+for p in mb.search("kind:Products tag:audio"):
     print(p["title"], p["fields"].get("Price"))
 ```
 
@@ -78,13 +78,15 @@ Saves **one** item and returns it (see [Item](#6-item-json)). Every argument is 
 
 | Argument | Type | Meaning |
 |---|---|---|
-| `type` | `str` | Custom type name (any letter case) or id, e.g. `"Products"` |
+| `kind` | `str` | Custom kind name (any letter case) or id, e.g. `"Products"`. `type=` is the old name and still works. |
 | `title` | `str` | Item title. Without it, a title is detected: the page title for links, the first line for text, the file name for images. |
 | `url` | `str` | Makes a **link**. Accepts `https://…`, `http://…`, `www.…` or a bare host like `blog.example.com` (gets `https://`). The page title and preview image are fetched. |
 | `text` | `str` | Makes a **text** note. When given together with `url`, it's saved as the link's note instead. |
 | `image` | path · `bytes` · `http(s)` URL | **Alone:** makes an **Image** item. **With `url`/`text`/`pdf`:** becomes that item's **picture** (cover). A URL is downloaded by the client. |
 | `pdf` | path · `bytes` | Makes a **PDF** item. Its text is extracted for search. |
-| `fields` | `dict` | Custom field values by field **name** (any letter case) or id. Values can be strings or numbers; `349` is stored as `"349"`. Needs `type`. |
+| `file` | path | Saves **any file** (Files kind): copied into the library (files over 500 MB are only referenced); its original location is kept as File Path. HTTP: `file_path`, or `file_base64` + `file_name`. |
+| `markdown` | `str` · `Path` | Makes an **MD** item: Markdown text, or a `Path` / `"*.md"` file path (read by the client). Not combined with `url`/`text`. |
+| `fields` | `dict` | Custom field values by field **name** (any letter case) or id. Values can be strings or numbers; `349` is stored as `"349"`. Needs `kind`. A Web Link field named **Link / URL / Website** is the item's `url` (one value); sending both `url` and a different Link is an error. |
 | `tags` | iterable of `str` | Tags to attach. Surrounding spaces are trimmed and empty strings ignored. |
 | `note` | `str` | The item's Note property. |
 
@@ -100,7 +102,7 @@ Saves **one** item and returns it (see [Item](#6-item-json)). Every argument is 
 
 After saving, background processing runs just as it does for a drop: link preview, OCR, colours, AI tags (if on in Settings) and search indexing. The library window updates within a second.
 
-### `mb.types() -> list[dict]`
+### `mb.kinds() -> list[dict]`
 
 ```python
 [{"id": "…", "name": "Products",
@@ -119,21 +121,21 @@ The same syntax as the app's search box. An empty query lists the newest items. 
 |---|---|
 | words | `noise cancelling` |
 | exact phrase | `"bloom filter"` |
-| item kind | `type:link` · `type:image` · `type:pdf` · `type:text` |
-| custom type | `type:Products` · `type:"Reading List"` |
+| item kind | `kind:link` · `kind:image` · `kind:pdf` · `kind:text` · `kind:md` · `kind:files` (only items without a custom kind) |
+| custom kind | `kind:Products` · `kind:"Reading List"` (`type:` is the old name and still works) |
 | tag | `tag:audio` |
 | colour (images) | `color:red` |
 | date | `after:2026-01-01` · `before:2026-12-31` |
 | metadata | `meta.price<100` |
 
-Combine them: `type:Products tag:audio after:2026-11-01 sony`.
+Combine them: `kind:Products tag:audio after:2026-11-01 sony`.
 
-### `mb.import_csv(source, type=None, dry_run=False, skip_invalid=False, download_images=True) -> dict`
+### `mb.import_csv(source, kind=None, dry_run=False, skip_invalid=False, download_images=True) -> dict`
 
 Imports a CSV file (a path) or CSV text, with **one row per item**.
 
 ```python
-report = mb.import_csv("products.csv", type="Products")
+report = mb.import_csv("products.csv", kind="Products")
 print(report["imported_count"], "imported")
 ```
 
@@ -143,15 +145,16 @@ print(report["imported_count"], "imported")
 |---|---|
 | `title` / `name` | title |
 | `url` / `link` / `website` | the link |
-| `text` / `content` / `body` | text (or the link's note when there's a url) |
+| `text` / `content` / `body` | text (or the link's note when there's a url; Markdown when the row's `kind` is `markdown`) |
+| `markdown` / `md` | Markdown source → an MD item |
 | `note` / `notes` | Note |
 | `tags` | tags, split on `,` `;` or `|` (`audio; wishlist`) |
 | `image` / `picture` / `photo` / `cover` | an image file: relative to the CSV, absolute, `~/…`, or an `http(s)` URL (downloaded by the client). Alone it makes an Image item; with a url or text it becomes the item's picture. |
-| `type` | a custom type for **that row**. Only used when you don't pass `type=`. |
-| any field name of the type | that field, e.g. `Price`, `Buy Link` |
+| `kind` (old: `type`) | a custom kind for **that row** (built-in names like `image` are ignored). Only used when you don't pass `kind=`. |
+| any field name of the kind | that field, e.g. `Price`, `Buy Link`. A `Link` field column is the url. |
 | anything else | ignored (listed in `ignored_columns`) |
 
-If the chosen type has a field with the same name as a built-in column (e.g. a field called `URL`), the field wins.
+If the chosen kind has a field with the same name as a built-in column (e.g. a field called `URL`), the field wins.
 
 **Validation.** Every row is checked first, using exactly the same rules as `add()`.
 - **Default (all-or-nothing):** if any row has a problem, nothing is saved, and `MiniBrainError(400)` is raised with `e.details["errors"] = [{"row": 3, "message": "…"}]`. Row numbers count the header as row 1.
@@ -160,7 +163,7 @@ If the chosen type has a field with the same name as a built-in column (e.g. a f
 
 ```python
 try:
-    mb.import_csv("products.csv", type="Products")
+    mb.import_csv("products.csv", kind="Products")
 except minibrain.MiniBrainError as e:
     for err in e.details.get("errors", []):
         print(f"row {err['row']}: {err['message']}")
@@ -177,16 +180,16 @@ except minibrain.MiniBrainError as e:
 
 The limit is 10,000 rows per file.
 
-### `mb.export_csv(path=None, type=None, query="") -> str`
+### `mb.export_csv(path=None, kind=None, query="") -> str`
 
 Exports items as CSV and returns the text. If `path` is given, it also writes the file.
 
 ```python
-mb.export_csv("products-backup.csv", type="Products")
+mb.export_csv("products-backup.csv", kind="Products")
 mb.export_csv("audio.csv", query="tag:audio")
 ```
 
-Columns: `title, kind, url, text, note, tags, image, type, created_at, id`, then one column per custom field. The `image` column holds the path of the stored file, so **an export can be re-imported** with `import_csv` (into the same library or another one).
+Columns: `title, kind, url, text, note, tags, image, created_at, id`, then one column per custom field (except a Link/URL field, which is the `url` column). `kind` is the custom kind's name, or text/link/image/pdf. The `image` column holds the path of the stored file, so **an export can be re-imported** with `import_csv` (into the same library or another one).
 
 ### `mb.get(item_id) -> dict`
 
@@ -211,10 +214,10 @@ except minibrain.MiniBrainError as e:
 | Status | When |
 |---|---|
 | `0` | App not running, API switched off, or wrong port |
-| `400` | Bad input: invalid URL, unknown field, field without `type`, bad web-link field value, not an image, invalid base64, malformed JSON, nothing to save |
+| `400` | Bad input: invalid URL, unknown field, field without `kind`, bad web-link field value, not an image, invalid base64, malformed JSON, nothing to save |
 | `401` | Missing or wrong token (e.g. after **Regenerate**) |
 | `403` | Request came from a browser, or used a non-local Host |
-| `404` | Unknown custom type (the message lists your types), or unknown item id |
+| `404` | Unknown custom kind (the message lists your types), or unknown item id |
 | `413` | Body larger than 30 MB |
 
 **A failed `add` saves nothing.** All input is checked before anything is written.
@@ -230,7 +233,7 @@ except minibrain.MiniBrainError as e:
 # Name,Price,Buy Link,Image,Tags
 # Sony WH-1000XM5,349,amazon.com/dp/B09XS7JWHH,images/sony.jpg,audio; wishlist
 # Kindle,99,,https://example.com/kindle.jpg,reading
-report = mb.import_csv("products.csv", type="Products", skip_invalid=True)
+report = mb.import_csv("products.csv", kind="Products", skip_invalid=True)
 print(report["imported_count"], "imported;", len(report["errors"]), "skipped")
 ```
 
@@ -240,7 +243,7 @@ print(report["imported_count"], "imported;", len(report["errors"]), "skipped")
 import csv
 with open("products.csv", newline="") as f:
     for row in csv.DictReader(f):
-        mb.add(type="Products", title=row["Name"], fields={"Price": row["Price"]})
+        mb.add(kind="Products", title=row["Name"], fields={"Price": row["Price"]})
 ```
 
 **Save a folder of screenshots**
@@ -258,17 +261,17 @@ mb.add(url="https://antonz.org/probabilistic-data-structures/",
        image="https://example.com/cover.jpg", tags=["go", "read-later"])
 ```
 
-**Fill a type's Web Link field**
+**Fill a kind's Web Link field**
 
 ```python
-mb.add(type="Products", title="Kindle", fields={"Buy Link": "amazon.com/dp/B0CFPJYX7P"})
+mb.add(kind="Products", title="Kindle", fields={"Buy Link": "amazon.com/dp/B0CFPJYX7P"})
 ```
 
-**Export a custom type to JSON**
+**Export a custom kind to JSON**
 
 ```python
 import json
-json.dump(mb.search("type:Products", limit=500), open("products.json", "w"), indent=2)
+json.dump(mb.search("kind:Products", limit=500), open("products.json", "w"), indent=2)
 ```
 
 ---
@@ -282,18 +285,18 @@ Every route except `/health` needs `Authorization: Bearer <token>`. Request and 
 | Method | Path | Body / query | Success |
 |---|---|---|---|
 | GET | `/health` | — | `200 {"ok": true, "version": "…"}` |
-| GET | `/types` | — | `200 {"types": [...]}` |
+| GET | `/kinds` | — | `200 {"kinds": [...]}` (`/types` still works) |
 | POST | `/items` | JSON below | `201` + item |
 | GET | `/items` | `?q=<query>&limit=<1-500>` | `200 {"items": [...]}` |
 | GET | `/items/{id}` | — | `200` + item |
 | POST | `/import/csv` | CSV body (`Content-Type: text/csv`, options in the query: `type`, `dry_run`, `skip_invalid`, `base_dir`) or JSON `{"csv", "type", "dry_run", "skip_invalid", "base_dir"}` | `201` imported · `200` dry run / nothing imported · `400` rows with problems (nothing saved) + report |
-| GET | `/export/csv` | `?type=Products&q=<query>&limit=` | `200 text/csv` |
+| GET | `/export/csv` | `?kind=Products&q=<query>&limit=` | `200 text/csv` |
 
 **`POST /items` body** (all keys optional, but something must be saved):
 
 ```json
 {
-  "type": "Products",
+  "kind": "Products",
   "title": "Sony WH-1000XM5",
   "url": "amazon.com/dp/B09XS7JWHH",
   "text": "…",
@@ -314,18 +317,18 @@ Every route except `/health` needs `Authorization: Bearer <token>`. Request and 
 ```bash
 TOKEN=$(cat ~/Library/Application\ Support/MiniBrain/api-token)
 
-curl -s http://127.0.0.1:7777/types -H "Authorization: Bearer $TOKEN"
+curl -s http://127.0.0.1:7777/kinds -H "Authorization: Bearer $TOKEN"
 
 curl -s http://127.0.0.1:7777/items \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"type": "Products", "title": "Kindle", "fields": {"Price": "99"}, "tags": ["reading"]}'
+  -d '{"kind": "Products", "title": "Kindle", "fields": {"Price": "99"}, "tags": ["reading"]}'
 
-curl -s "http://127.0.0.1:7777/items?q=type%3AProducts" -H "Authorization: Bearer $TOKEN"
+curl -s "http://127.0.0.1:7777/items?q=kind%3AProducts" -H "Authorization: Bearer $TOKEN"
 
-curl -s "http://127.0.0.1:7777/import/csv?type=Products&skip_invalid=1" \
+curl -s "http://127.0.0.1:7777/import/csv?kind=Products&skip_invalid=1" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/csv" --data-binary @products.csv
 
-curl -s "http://127.0.0.1:7777/export/csv?type=Products" -H "Authorization: Bearer $TOKEN" -o products.csv
+curl -s "http://127.0.0.1:7777/export/csv?kind=Products" -H "Authorization: Bearer $TOKEN" -o products.csv
 ```
 
 `base_dir` is the folder that relative image paths in the CSV are resolved against. Over HTTP, the `image` column must hold file paths on this Mac. Only the Python client downloads image URLs.
@@ -339,7 +342,8 @@ curl -s "http://127.0.0.1:7777/export/csv?type=Products" -H "Authorization: Bear
 ```json
 {
   "id": "6E68165D-DF5D-41A7-8E8B-BA6310B2A6F6",
-  "kind": "link",
+  "kind": "Products",
+  "content_kind": "link",
   "title": "Sony WH-1000XM5",
   "url": "https://amazon.com/dp/B09XS7JWHH",
   "note": "",
@@ -353,9 +357,10 @@ curl -s "http://127.0.0.1:7777/export/csv?type=Products" -H "Authorization: Bear
 
 | Key | Notes |
 |---|---|
-| `kind` | `text` · `link` · `image` · `pdf` |
+| `kind` | the custom kind's name (e.g. `Products`), else `text` · `link` · `image` · `pdf` |
+| `content_kind` | what was saved: `text` · `link` · `image` · `pdf` |
 | `url` | `null` when the item has none |
-| `custom_type` | type name, or `null` |
+| `custom_type` | old name: the custom kind's name, or `null` |
 | `fields` | non-empty values only, keyed by field **name** |
 | `tags` | your tags plus AI tags once they've run |
 | `has_image` | the item is an image, or has a cover or link preview |
@@ -384,10 +389,10 @@ Titles and tags filled in later by background processing (link page titles, AI t
 | `MiniBrainError(0, "Can't reach MiniBrain …")` | Start the app and switch on Settings › API. Check the port matches (`MINIBRAIN_API_URL`). |
 | Settings shows `Port 7777 is already in use` | Pick another port in Settings › API, then set `MINIBRAIN_API_URL=http://127.0.0.1:<port>`. |
 | `401` | The token changed (Regenerate). The client re-reads the token file on every new `MiniBrain()`. |
-| `404 Unknown type 'X'. Known: …` | Use one of the listed names, or create the type in Settings › Types. |
-| `400 Unknown field 'X' for type Products. Fields: …` | Use one of the listed field names. |
+| `404 Unknown kind 'X'. Known: …` | Use one of the listed names, or create the kind in Settings › Kinds. |
+| `400 Unknown field 'X' for kind Products. Fields: …` | Use one of the listed field names. |
 | `400 N row(s) have problems; nothing was saved` | Read `e.details["errors"]`, fix those rows, or pass `skip_invalid=True`. |
-| `400 None of the columns can be imported` | Rename the headers to `title`/`url`/`text`/`image` or the type's field names. |
+| `400 None of the columns can be imported` | Rename the headers to `title`/`url`/`text`/`image` or the kind's field names. |
 | Item saved but no preview yet | Previews and AI tags run in the background for a few seconds. Search, or `mb.get(id)`, again. |
 
-Not supported yet: creating custom types, or editing and deleting items, through the API.
+Not supported yet: creating custom kinds, or editing and deleting items, through the API.

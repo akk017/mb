@@ -71,6 +71,8 @@ public final class DropBoxViewModel {
     /// bad rows. When nil, a dropped .csv is saved as a text note instead.
     @ObservationIgnored public var csvImport: (@MainActor (_ file: URL, _ typeName: String?) throws -> CSVImporter.Report)?
     @ObservationIgnored private var pendingCSV: URL?
+    /// Several items waiting for the ⇧-drop kind choice.
+    @ObservationIgnored private var pendingBatch: [CapturePayload]?
 
     public init(capturer: any Capturing, customTypes: CustomTypeRepository? = nil,
                 clock: any MiniBrainCore.Clock = SystemClock()) {
@@ -119,8 +121,9 @@ public final class DropBoxViewModel {
             return importCSV(csv, typeName: type.name)
         }
         do {
-            let payload = try await ItemProviderMapper.payload(from: providers)
-            pendingPayload = payload
+            let payloads = try await ItemProviderMapper.payloads(from: providers)
+            if payloads.count > 1 { return await saveAll(payloads, into: type) }
+            pendingPayload = payloads[0]
             await choose(type)
             if case .error = state { return false }
             return true
@@ -145,7 +148,9 @@ public final class DropBoxViewModel {
             return true
         }
         do {
-            let payload = try await ItemProviderMapper.payload(from: providers)
+            let payloads = try await ItemProviderMapper.payloads(from: providers)
+            if payloads.count > 1 { return chooseType ? askForType(batch: payloads) : await saveAll(payloads, into: nil) }
+            let payload = payloads[0]
             if chooseType { return try askForType(payload) }
             return await save(payload)
         } catch {
@@ -159,7 +164,9 @@ public final class DropBoxViewModel {
     public func paste(_ pasteboard: any PasteboardReading, chooseType: Bool = false) async -> Bool {
         state = .saving
         do {
-            let payload = try PasteboardPayloadMapper.payload(from: pasteboard)
+            let payloads = try PasteboardPayloadMapper.payloads(from: pasteboard)
+            if payloads.count > 1 { return chooseType ? askForType(batch: payloads) : await saveAll(payloads, into: nil) }
+            let payload = payloads[0]
             if chooseType { return try askForType(payload) }
             return await save(payload)
         } catch {
@@ -177,8 +184,48 @@ public final class DropBoxViewModel {
         return true
     }
 
+    private func askForType(batch: [CapturePayload]) -> Bool {
+        resetTask?.cancel()
+        pendingBatch = batch
+        refreshTypes()
+        state = .choosingType(types)
+        return true
+    }
+
+    /// Several items: save each (into `type`, no name form). One failure
+    /// doesn't stop the rest; the result says how many saved / failed.
+    @discardableResult
+    private func saveAll(_ payloads: [CapturePayload], into type: CustomType?) async -> Bool {
+        state = .saving
+        var saved = 0, failed = 0
+        for payload in payloads {
+            do {
+                let item = try await capturer.save(payload, customTypeID: type?.id)
+                onSaved?(item)
+                saved += 1
+            } catch {
+                failed += 1
+                Log.shared.warning("drop: couldn't save \(payload.file?.name ?? payload.suggestedName ?? "item"): \(error)", "dropbox")
+            }
+        }
+        Log.shared.info("drop: saved \(saved) of \(payloads.count) items\(type.map { " to \($0.name)" } ?? "")", "dropbox")
+        guard saved > 0 else {
+            finish(.error("Couldn't save any of the \(payloads.count) items"))
+            return false
+        }
+        var title = "\(saved) item\(saved == 1 ? "" : "s")" + (type.map { " to \($0.name)" } ?? "")
+        if failed > 0 { title += " · \(failed) failed" }
+        finish(.saved(title: title))
+        return true
+    }
+
     /// Saves the pending ⇧-drop into `type` (nil = no custom type).
     public func choose(_ type: CustomType?) async {
+        if let batch = pendingBatch {
+            pendingBatch = nil
+            await saveAll(batch, into: type)
+            return
+        }
         guard let payload = pendingPayload else { return }
         pendingPayload = nil
         state = .saving
@@ -198,6 +245,7 @@ public final class DropBoxViewModel {
 
     public func cancelChoice() {
         pendingPayload = nil
+        pendingBatch = nil
         pendingCSV = nil
         state = .idle
     }
@@ -208,6 +256,20 @@ public final class DropBoxViewModel {
         pendingCSV = nil
         state = .saving
         _ = importCSV(csv, typeName: type?.name)
+    }
+
+    /// CSV drop › Save as File: keep the .csv itself (Files kind), not its rows.
+    public func saveCSVAsFile() async {
+        guard let csv = pendingCSV else { return }
+        pendingCSV = nil
+        state = .saving
+        do {
+            let isCopy = csv.path.contains("/MiniBrain-drops/")
+            let payload = try FilePayloadReader.payload(forFile: csv, originalPath: !isCopy)
+            _ = await save(payload)
+        } catch {
+            finish(.error(Self.message(for: error)))
+        }
     }
 
     @discardableResult

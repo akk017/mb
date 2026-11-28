@@ -34,10 +34,10 @@ import Testing
     @Test func hintsIncludeExamplesAndCustomTypes() {
         let plain = SearchHints.examples(customTypes: [], tags: [])
         #expect(plain.first == "Search everything…")
-        #expect(plain.contains("Try  type:image"))
+        #expect(plain.contains("Try  kind:image"))
         #expect(plain.contains("Try  tag:design"))
         let custom = SearchHints.examples(customTypes: ["Gift Ideas"], tags: ["vps"])
-        #expect(custom.contains("Try  type:\"Gift Ideas\""))
+        #expect(custom.contains("Try  kind:\"Gift Ideas\""))
         #expect(custom.contains("Try  tag:vps"))
     }
 }

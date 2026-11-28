@@ -52,14 +52,14 @@ public struct LocalAPI: Sendable {
 
         do {
             switch (request.method, segments) {
-            case ("GET", ["types"]): return try listTypes()
+            case ("GET", ["types"]), ("GET", ["kinds"]): return try listTypes()
             case ("GET", ["items"]): return try listItems(request.query)
             case ("POST", ["items"]): return try addItem(request.body)
             case ("POST", ["import", "csv"]): return try importCSV(request)
             case ("GET", ["export", "csv"]): return try exportCSV(request.query)
             case (_, ["import", "csv"]), (_, ["export", "csv"]): return .error(405, "Method not allowed")
             case ("GET", let s) where s.count == 2 && s[0] == "items": return try getItem(s[1])
-            case (_, ["types"]), (_, ["items"]): return .error(405, "Method not allowed")
+            case (_, ["types"]), (_, ["kinds"]), (_, ["items"]): return .error(405, "Method not allowed")
             case (_, let s) where s.count == 2 && s[0] == "items": return .error(405, "Method not allowed")
             default: return .error(404, "No route for \(request.path)")
             }
@@ -106,7 +106,7 @@ public struct LocalAPI: Sendable {
             ["id": type.id, "name": type.name,
              "fields": type.fields.map { ["id": $0.id, "name": $0.name, "kind": $0.kind.rawValue] }] as [String: Any]
         }
-        return .json(200, ["types": types])
+        return .json(200, ["kinds": types, "types": types]) // "types" = old name
     }
 
     private func listItems(_ query: [String: String]) throws -> HTTPResponse {
@@ -148,7 +148,7 @@ public struct LocalAPI: Sendable {
             guard let input = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any],
                   let csv = input["csv"] as? String else { throw APIError(400, "Send {\"csv\": \"…\"} or a text/csv body") }
             text = csv
-            options.type = input["type"] as? String
+            options.type = (input["kind"] ?? input["type"]) as? String
             options.dryRun = input["dry_run"] as? Bool ?? false
             options.skipInvalid = input["skip_invalid"] as? Bool ?? false
             options.baseDirectory = (input["base_dir"] as? String).map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
@@ -156,7 +156,7 @@ public struct LocalAPI: Sendable {
             guard let csv = String(data: request.body, encoding: .utf8) else { throw APIError(400, "CSV must be UTF-8") }
             text = csv
             let q = request.query
-            options.type = q["type"]
+            options.type = q["kind"] ?? q["type"]
             options.dryRun = Self.flag(q["dry_run"])
             options.skipInvalid = Self.flag(q["skip_invalid"])
             options.baseDirectory = q["base_dir"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
@@ -177,9 +177,9 @@ public struct LocalAPI: Sendable {
     /// GET /export/csv?type=Products&q=… — items as CSV (one column per field).
     private func exportCSV(_ query: [String: String]) throws -> HTTPResponse {
         var type: CustomType?
-        if let name = query["type"], !name.isEmpty {
+        if let name = query["kind"] ?? query["type"], !name.isEmpty {
             type = ItemInputService.findType(name, in: try customTypes.all())
-            guard type != nil else { throw APIError(404, "Unknown type '\(name)'") }
+            guard type != nil else { throw APIError(404, "Unknown kind '\(name)'") }
         }
         var q = query["q"] ?? ""
         if let type { q = "type:\"\(type.name)\" " + q }
@@ -222,7 +222,8 @@ public struct LocalAPI: Sendable {
         }
         var out: [String: Any] = [
             "id": item.id,
-            "kind": item.type.rawValue,
+            "kind": type?.name ?? item.type.rawValue,   // custom kind, else built-in
+            "content_kind": item.type.rawValue,          // what was saved: text/link/image/pdf
             "title": item.title,
             "note": item.note,
             "tags": try repository.tags(for: item.id).map(\.name),

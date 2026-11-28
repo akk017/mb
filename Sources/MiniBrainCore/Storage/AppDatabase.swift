@@ -27,6 +27,19 @@ public final class AppDatabase: Sendable {
     }
 
     /// On-disk database with a rollback journal (single file; fixtures/tools).
+    /// Copies the whole database (consistent snapshot, WAL included) to
+    /// `<directory>/brain-<label>-<timestamp>.db`. Returns the file.
+    @discardableResult
+    public func backup(toDirectory directory: URL, label: String, now: Date = Date()) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: now).replacingOccurrences(of: ":", with: "-")
+        let url = directory.appendingPathComponent("brain-\(label)-\(stamp).db")
+        let destination = try DatabaseQueue(path: url.path)
+        try writer.backup(to: destination)
+        try destination.close()
+        return url
+    }
+
     public static func openSingleFile(at url: URL, upTo lastMigration: String? = nil) throws -> AppDatabase {
         try AppDatabase(DatabaseQueue(path: url.path, configuration: makeConfiguration()), upTo: lastMigration)
     }

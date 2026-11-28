@@ -125,7 +125,15 @@ CREATE VIRTUAL TABLE vec_items USING vec0(
 - **Storage format:** raw float32 blobs. Upsert = delete + insert.
 - **Cleanup:** an `items_vec_ad` trigger removes the vector when the item is deleted.
 
-### 2.6 `custom_types` (v3)
+### 2.6 `custom_types` (v3) — shown as **Kinds**
+The table and column names are unchanged; the app calls these *kinds*. Built-in kinds
+(`items.type`) list only items without a custom kind. A Web Link field named
+Link / URL / Website is the item's URL: its value is stored in `items.url`, never in
+`meta.fields`. At launch, `KindMigration` moves any such field values into `url`
+(URL kept if set; Link moved into an empty URL; Link removed when both exist; a value
+that isn't a web address is appended to the note), after backing up the database to
+`backups/brain-before-link-merge-<timestamp>.db`. If the backup fails nothing changes.
+
 
 | Column | Notes |
 |---|---|
@@ -221,6 +229,7 @@ Free-form JSON. Search can filter any key with `meta.key<op>value`
 - **References:** a file is in use while any item (trashed or not) refers to it through `blob_hash` **or** `meta.preview_blob`.
 - **Deletion:** `deleteIfUnreferenced` only removes unused files. It runs:
   - after a capture fails (rollback, so no orphan files);
+  - after Delete Permanently / Empty Trash (the item's blob and link cover);
   - after trash purge;
   - after WebP conversion (old file removed).
 
@@ -242,9 +251,10 @@ Free-form JSON. Search can filter any key with `meta.key<op>value`
 |---|---|
 | Capture | One write transaction: blob (if any) → `items` row → FTS row (trigger) → queue rows. On error everything rolls back and a newly written blob is removed. |
 | Edit (title/note/tags/fields) | Row updated, `updated_at` bumped, FTS re-indexed by trigger |
-| Move to Trash | `trashed_at` set; hidden from lists and search; file kept |
-| Restore | `trashed_at` cleared |
-| Purge (on launch) | Items trashed **> 30 days** are deleted (tags, queue rows and vectors cascade); their files are removed if unused |
+| Move to Trash (⌘⌫ / toolbar / right-click; no dialog) | `trashed_at` set; hidden from lists and search; shown under sidebar › Trash; files kept |
+| Put Back | `trashed_at` cleared |
+| Delete Permanently / Empty Trash | Rows deleted (tags, queue rows, FTS and vectors cascade); image/PDF blob and `meta.preview_blob` cover removed unless another item uses the same file |
+| Purge (on launch) | Items trashed **> 30 days** are deleted the same way, files included |
 | Delete tag everywhere | Tag removed from all items, added to each item's `suppressed_ai_tags` |
 | Clear recognized text (Settings) | `content = ''` and `meta.has_text` removed for all images; FTS updated |
 | Move library | Snapshot copy to the new folder; old copy untouched (§1) |

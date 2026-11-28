@@ -383,9 +383,9 @@ func productsType(_ repo: CustomTypeRepository) throws -> CustomType {
         #expect(model.draft == nil)
 
         let first = try #require(model.addType())
-        #expect(first.name == "New Type")
+        #expect(first.name == "New Kind")
         #expect(first.fields.map(\.kind) == [.text, .webLink])
-        #expect(model.addType()?.name == "New Type 2")
+        #expect(model.addType()?.name == "New Kind 2")
 
         model.select(first.id)
         model.draft?.name = "Products"
@@ -402,7 +402,7 @@ func productsType(_ repo: CustomTypeRepository) throws -> CustomType {
         #expect(try repo.find(first.id)?.fields.map(\.kind) == [.largeText, .largeText])
 
         model.deleteSelected()
-        #expect(try repo.all().map(\.name) == ["New Type 2"])
+        #expect(try repo.all().map(\.name) == ["New Kind 2"])
         #expect(model.selectedID == model.types.first?.id)
     }
 
@@ -415,7 +415,7 @@ func productsType(_ repo: CustomTypeRepository) throws -> CustomType {
         model.draft?.name = "books"
         model.commit()
         #expect(model.error?.contains("already exists") == true)
-        #expect(try repo.find(other.id)?.name == "New Type")
+        #expect(try repo.find(other.id)?.name == "New Kind")
     }
 }
 

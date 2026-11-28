@@ -206,9 +206,9 @@ public final class TypesSettings {
     @discardableResult
     public func addType() -> CustomType? {
         commit()
-        var name = "New Type"
+        var name = "New Kind"
         var n = 2
-        while types.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { name = "New Type \(n)"; n += 1 }
+        while types.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) { name = "New Kind \(n)"; n += 1 }
         do {
             let type = try repository.create(name: name, fields: [
                 FieldDefinition(name: "Name", kind: .text),

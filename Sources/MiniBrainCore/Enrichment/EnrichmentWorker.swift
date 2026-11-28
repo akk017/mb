@@ -177,6 +177,14 @@ public actor EnrichmentWorker: EnrichmentNotifying {
                 // Item vanished between claim and run; cascade will remove the row.
                 return
             }
+            if item.isTrashed {
+                // Trashed after the job was claimed: put it back in line for Put Back.
+                try await database.writer.write { db in
+                    try db.execute(sql: "UPDATE enrichment_queue SET status = 'pending' WHERE id = ?", arguments: [jobID])
+                }
+                log.info("\(job.kind.rawValue) waiting item=\(item.id) (in Trash)", "enrichment")
+                return
+            }
             guard let processor = processors[job.kind] else {
                 // Nothing registered for this kind (e.g. feature unavailable): done.
                 let now = clock.now

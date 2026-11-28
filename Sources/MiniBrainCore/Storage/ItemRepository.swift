@@ -246,11 +246,33 @@ public struct ItemRepository: Sendable {
         }
     }
 
+    public func trashedCount() throws -> Int {
+        try writer.read { db in try Item.filter(Item.Columns.trashedAt != nil).fetchCount(db) }
+    }
+
     public func restore(_ id: String) throws {
         try writer.write { db in
             try db.execute(sql: "UPDATE items SET trashed_at = NULL WHERE id = ?", arguments: [id])
             guard db.changesCount > 0 else { throw MiniBrainError.notFound(id) }
         }
+    }
+
+    /// Deletes items now (tags, queue rows, search and vector rows cascade),
+    /// then their files — image/PDF blob and link cover — unless another item
+    /// still uses the same file. Returns how many rows were deleted.
+    @discardableResult
+    public func deletePermanently(_ ids: [String], blobs: BlobStore?) throws -> Int {
+        guard !ids.isEmpty else { return 0 }
+        let (count, hashes) = try writer.write { db -> (Int, [String]) in
+            let items = try Item.filter(keys: ids).fetchAll(db)
+            for item in items { try item.delete(db) }
+            let previews = items.compactMap { $0.meta["preview_blob"]?.stringValue }
+            return (items.count, Array(Set(items.compactMap(\.blobHash) + previews)))
+        }
+        if let blobs {
+            for hash in hashes { _ = try? blobs.deleteIfUnreferenced(hash, database: database) }
+        }
+        return count
     }
 
     /// Deletes items trashed more than `retention` ago, then removes their blobs

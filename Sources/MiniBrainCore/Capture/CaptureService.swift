@@ -19,7 +19,8 @@ public enum EnrichmentKind: String, Codable, CaseIterable, Sendable, DatabaseVal
         // WebP conversion last, so OCR/colors/tagging read the original pixels.
         case .image: [.ocr, .colors, .imageTags, .aiTags, .embedding, .optimizeImage]
         case .link: [.linkPreview, .aiTags, .embedding]
-        case .text: [.aiTags, .embedding]
+        case .text, .markdown: [.aiTags, .embedding]
+        case .file: [.aiTags, .embedding]
         }
     }
 }
@@ -101,7 +102,7 @@ public struct CaptureService: Sendable {
             Log.shared.error("capture failed type=\(item.type.rawValue): \(error)", "capture")
             throw error
         }
-        Log.shared.info("captured item=\(item.id) type=\(item.type.rawValue)\(item.url.flatMap { URL(string: $0)?.host }.map { " host=\($0)" } ?? "") bytes=\(detected.data?.count ?? 0) jobs=\(kinds.map(\.rawValue).joined(separator: ","))\(customTypeID != nil ? " customType" : "")", "capture")
+        Log.shared.info("captured item=\(item.id) type=\(item.type.rawValue) title=\"\(item.title)\"\(item.url.flatMap { URL(string: $0)?.host }.map { " host=\($0)" } ?? "") bytes=\(detected.data?.count ?? 0) jobs=\(kinds.map(\.rawValue).joined(separator: ","))\(customTypeID != nil ? " customType" : "")", "capture")
         if !kinds.isEmpty { notifier?.enrichmentJobsAvailable() }
         return item
     }
@@ -118,6 +119,12 @@ public protocol PasteboardReading {
     var availableTypes: [String] { get }
     func data(forType type: String) -> Data?
     func string(forType type: String) -> String?
+    /// Every file URL on the pasteboard (several files copied in Finder).
+    var fileURLs: [URL] { get }
+}
+
+extension PasteboardReading {
+    public var fileURLs: [URL] { [] }
 }
 
 /// UTI strings used by pasteboards and item providers.
@@ -139,6 +146,13 @@ public enum UTI {
 }
 
 public enum PasteboardPayloadMapper {
+    /// Several copied files → one payload each; otherwise the single payload.
+    public static func payloads(from pb: any PasteboardReading) throws -> [CapturePayload] {
+        let files = pb.fileURLs.filter(\.isFileURL)
+        if files.count > 1 { return try files.map { try FilePayloadReader.payload(forFile: $0) } }
+        return [try payload(from: pb)]
+    }
+
     public static func payload(from pb: any PasteboardReading) throws -> CapturePayload {
         var payload = CapturePayload()
         if let fileURLString = pb.string(forType: UTI.fileURL), let fileURL = URL(string: fileURLString), fileURL.isFileURL {
@@ -159,16 +173,44 @@ public enum PasteboardPayloadMapper {
 
 /// Turns a dropped/pasted file into payload data by its extension.
 public enum FilePayloadReader {
-    public static func payload(forFile url: URL) throws -> CapturePayload {
-        let data = try Data(contentsOf: url)
+    public static let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mkdn"]
+
+    public static let textExtensions: Set<String> = ["txt", "text", "log", ""]
+    /// Bigger files are referenced by path instead of copied.
+    public static let defaultMaxCopyBytes = 500 * 1024 * 1024
+    /// Up to this size, a file's UTF-8 text is indexed for search.
+    static let maxIndexedTextBytes = 1024 * 1024
+
+    /// `originalPath`: false for temporary copies (their path means nothing later).
+    public static func payload(forFile url: URL, originalPath: Bool = true,
+                               maxCopyBytes: Int = defaultMaxCopyBytes) throws -> CapturePayload {
         let ext = url.pathExtension.lowercased()
         let name = url.lastPathComponent
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        var payload: CapturePayload
+        if size > maxCopyBytes {
+            payload = CapturePayload(file: FileAttachment(name: name, data: nil, byteSize: size))
+        } else {
+            let data = try Data(contentsOf: url)
+            payload = Self.payload(data: data, name: name, ext: ext)
+        }
+        if originalPath { payload.originalPath = url.path }
+        return payload
+    }
+
+    static func payload(data: Data, name: String, ext: String) -> CapturePayload {
         if ext == "pdf" || DataSniffer.isPDF(data) { return CapturePayload(pdfData: data, suggestedName: name) }
         if DataSniffer.imageExtension(data) != nil { return CapturePayload(imageData: data, suggestedName: name) }
-        if ["html", "htm"].contains(ext), let s = String(data: data, encoding: .utf8) {
-            return CapturePayload(html: s, suggestedName: name)
+        if markdownExtensions.contains(ext), let s = String(data: data, encoding: .utf8) {
+            return CapturePayload(markdown: s, suggestedName: name)
         }
-        if let s = String(data: data, encoding: .utf8) { return CapturePayload(plainText: s, suggestedName: name) }
-        throw MiniBrainError.unsupportedPayload
+        // .html files are kept as files (Files kind, text searchable). HTML
+        // dragged as a page selection isn't a file and still becomes text.
+        if textExtensions.contains(ext), let s = String(data: data, encoding: .utf8) {
+            return CapturePayload(plainText: s, suggestedName: name)
+        }
+        // Anything else: keep the file itself (Files kind).
+        let text = data.count <= maxIndexedTextBytes ? String(data: data, encoding: .utf8) : nil
+        return CapturePayload(file: FileAttachment(name: name, data: data, byteSize: data.count, text: text))
     }
 }

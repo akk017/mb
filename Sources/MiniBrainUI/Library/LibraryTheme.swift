@@ -421,12 +421,17 @@ enum PDFThumbnail {
 }
 
 extension ItemType {
+    /// Sidebar order: Markdown above PDFs; Files last.
+    static let sidebarOrder: [ItemType] = [.text, .link, .image, .markdown, .pdf, .file]
+
     var displayName: String {
         switch self {
         case .text: "Text"
         case .link: "Links"
         case .image: "Images"
         case .pdf: "PDFs"
+        case .markdown: "Markdown"
+        case .file: "Files"
         }
     }
 
@@ -436,6 +441,8 @@ extension ItemType {
         case .link: "Link"
         case .image: "Image"
         case .pdf: "PDF"
+        case .markdown: "MD"
+        case .file: "File"
         }
     }
 
@@ -445,6 +452,8 @@ extension ItemType {
         case .link: .link
         case .image: .image
         case .pdf: .fileText
+        case .markdown: .fileCode
+        case .file: .file
         }
     }
 }

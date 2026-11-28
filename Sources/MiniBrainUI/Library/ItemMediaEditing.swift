@@ -50,7 +50,11 @@ struct ItemImageSlot: View {
     let onImage: (Data) -> Void
     let onRemove: () -> Void
     let onOpen: () -> Void
+    var onShowInFinder: (() -> Void)? = nil
+    var onCopyPath: (() -> Void)? = nil
     @State private var targeted = false
+
+    var locationActionsAvailable: Bool { image != nil && onShowInFinder != nil }
 
     var body: some View {
         Group {
@@ -80,6 +84,11 @@ struct ItemImageSlot: View {
         .contextMenu {
             Button(image == nil ? "Choose Image…" : (isImageItem ? "Replace Image…" : "Change Cover…"), action: choose)
             if canRemove { Button("Remove Cover", role: .destructive, action: onRemove) }
+            if locationActionsAvailable {
+                Divider()
+                Button("Show in Finder") { onShowInFinder?() }
+                if let onCopyPath { Button("Copy Path", action: onCopyPath) }
+            }
         }
         .animation(.easeOut(duration: 0.12), value: targeted)
     }
