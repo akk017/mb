@@ -47,7 +47,9 @@ public enum EnrichmentQueue {
             arguments: [itemID, kind, now, now, now])
     }
 
-    /// Claims the oldest due pending job (marks it running).
+    /// Claims the oldest due pending job (marks it running). Auto-tag jobs
+    /// (slow, network, paced) go last so a backfill never delays new drops,
+    /// and newest first so a new drop is auto-tagged before the backfill.
     public static func claimNext(now: Date, in db: Database) throws -> EnrichmentJob? {
         guard var job = try EnrichmentJob.fetchOne(
             db,
@@ -55,7 +57,8 @@ public enum EnrichmentQueue {
                 SELECT * FROM enrichment_queue
                  WHERE status = 'pending' AND next_attempt_at <= ?
                    AND item_id NOT IN (SELECT id FROM items WHERE trashed_at IS NOT NULL)
-                 ORDER BY next_attempt_at, id LIMIT 1
+                 ORDER BY kind = 'auto_tags',
+                          CASE WHEN kind = 'auto_tags' THEN -id ELSE 0 END, next_attempt_at, id LIMIT 1
                 """,
             arguments: [now])
         else { return nil }
@@ -120,6 +123,18 @@ public enum EnrichmentQueue {
                 SELECT id, ?, 'pending', 0, ?, ?, ? FROM items WHERE type = ? AND trashed_at IS NULL
                 """,
             arguments: [kind, now, now, now, type])
+        return db.changesCount
+    }
+
+    /// Network-only jobs that ran out of attempts (offline, rate limit, API
+    /// change) get another chance. Returns how many were re-armed.
+    @discardableResult
+    public static func rearmFailed(_ kind: EnrichmentKind, now: Date, in db: Database) throws -> Int {
+        try db.execute(sql: """
+            UPDATE enrichment_queue SET status = 'pending', attempts = 0, last_error = NULL,
+                   next_attempt_at = ?, updated_at = ?
+             WHERE kind = ? AND status = 'failed'
+            """, arguments: [now, now, kind])
         return db.changesCount
     }
 

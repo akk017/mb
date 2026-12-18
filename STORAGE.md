@@ -83,7 +83,7 @@ inserted into v1 databases (fixtures, tools). To clear a type,
 | Table | Columns |
 |---|---|
 | `tags` | `id` INTEGER PK AUTOINCREMENT, `name` TEXT UNIQUE `COLLATE NOCASE` |
-| `item_tags` | `item_id` → items (CASCADE), `tag_id` → tags (CASCADE), `source` TEXT (`user` \| `ai`, default `user`), PK (`item_id`, `tag_id`) |
+| `item_tags` | `item_id` → items (CASCADE), `tag_id` → tags (CASCADE), `source` TEXT (`user` \| `ai` \| `auto`, default `user`; `auto` = Auto Tags, decision-model score > 0.8), PK (`item_id`, `tag_id`) |
 
 - Tag names are trimmed. Uniqueness ignores case ("Work" = "work"); the first spelling is kept.
 - **A tag row is deleted automatically** when no item uses it (trigger on `item_tags` delete).
@@ -165,17 +165,18 @@ Index: (`status`, `next_attempt_at`).
 
 | Item type | Jobs |
 |---|---|
-| image | `ocr` → `colors` → `image_tags` → `ai_tags` → `embedding` → `optimize_image` |
-| pdf | `pdf_text` → `ai_tags` → `embedding` |
-| link | `link_preview` → `ai_tags` → `embedding` |
-| text | `ai_tags` → `embedding` |
+| image | `ocr` → `colors` → `image_tags` → `ai_tags` → `embedding` → `auto_tags` → `optimize_image` |
+| pdf | `pdf_text` → `ai_tags` → `embedding` → `auto_tags` |
+| link | `link_preview` → `ai_tags` → `embedding` → `auto_tags` |
+| text, markdown, file | `ai_tags` → `embedding` → `auto_tags` |
 
 **Rules:**
 - **Retries:** on failure, retry with exponential backoff `30s × 2^(attempt−1)` (30s, 60s, 120s…). After **3** attempts the job is marked `failed`.
 - **Interrupted jobs:** a job left `running` when the app quit or crashed goes back to `pending` on launch, and that counts as an attempt. A job that keeps crashing the app ends up `failed` instead of looping.
 - **Unregistered kinds:** if no processor is registered for a kind, the job is marked `done`.
 - **Re-queueing:** enqueueing an existing (`item_id`, `kind`) re-arms it (pending, attempts 0).
-- **Backfill:** on launch, `link_preview` and `optimize_image` are added once for items that never had them (`INSERT OR IGNORE`).
+- **Order:** oldest due job first, except `auto_tags` jobs always go last (network, paced 3 s apart), so a backfill never delays a new drop.
+- **Backfill:** on launch, `link_preview`, `optimize_image` and (when Auto Tags is on) `auto_tags` are added once for items that never had them (`INSERT OR IGNORE`).
 - **Settings switches:** jobs disabled in Settings are skipped at capture and when they run:
   - OCR → `ocr`
   - Auto-tag → `ai_tags`, `image_tags`

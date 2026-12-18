@@ -140,6 +140,7 @@ public struct ItemEditor: Sendable {
                 obsolete = item.meta[LinkPreviewProcessor.previewBlobKey]?.stringValue
                 item.meta[LinkPreviewProcessor.previewBlobKey] = .string(stored)
                 item.meta[Self.customPreviewKey] = true
+                item.meta[Self.previewRemovedKey] = nil
                 item.meta[ImageOptimizeProcessor.optimizedKey] = optimizeImages() ? true : nil
             }
             item.updatedAt = now
@@ -154,10 +155,12 @@ public struct ItemEditor: Sendable {
 
     /// Removes a custom cover. Links fetch their page preview again.
     @discardableResult
+    /// Removes the cover or fetched link preview: the thumbnail file is
+    /// deleted (unless another item uses it) and the page preview is not
+    /// fetched again (`preview_removed`). Choosing a new image undoes that.
     public func removeImage(for itemID: String) throws -> Item {
         let now = clock.now
         var obsolete: String?
-        var queued = false
         let item: Item = try database.writer.write { db in
             guard var item = try Item.fetchOne(db, key: itemID) else { throw MiniBrainError.notFound(itemID) }
             guard item.type != .image else { throw ItemEditError.cannotRemoveImage }
@@ -166,18 +169,18 @@ public struct ItemEditor: Sendable {
             item.meta[LinkPreviewProcessor.previewBlobKey] = nil
             item.meta[Self.customPreviewKey] = nil
             item.meta[ImageOptimizeProcessor.optimizedKey] = nil
-            if item.type == .link {
-                try EnrichmentQueue.enqueue(itemID: item.id, kind: .linkPreview, now: now, in: db)
-                queued = true
-            }
+            item.meta[Self.previewRemovedKey] = true
             item.updatedAt = now
             try item.update(db)
             return item
         }
         if let obsolete { _ = try? blobs.deleteIfUnreferenced(obsolete, database: database) }
-        if queued { notifier?.enrichmentJobsAvailable() }
+        Log.shared.info("cover removed item=\(itemID)", "library")
         return item
     }
+
+    /// Set when the user removed the picture: link previews stay image-less.
+    public static let previewRemovedKey = "preview_removed"
 
     static func isDecodableImage(_ data: Data) -> Bool {
         guard !data.isEmpty, let source = CGImageSourceCreateWithData(data as CFData, nil),

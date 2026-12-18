@@ -11,16 +11,18 @@ public enum EnrichmentKind: String, Codable, CaseIterable, Sendable, DatabaseVal
     case embedding
     case linkPreview = "link_preview"
     case optimizeImage = "optimize_image"
+    /// Decision-model tag scoring; needs the embedding, so it runs after it.
+    case autoTags = "auto_tags"
 
     /// Jobs per item type, in processing order (text extraction before tagging).
     public static func kinds(for type: ItemType) -> [EnrichmentKind] {
         switch type {
-        case .pdf: [.pdfText, .aiTags, .embedding]
+        case .pdf: [.pdfText, .aiTags, .embedding, .autoTags]
         // WebP conversion last, so OCR/colors/tagging read the original pixels.
-        case .image: [.ocr, .colors, .imageTags, .aiTags, .embedding, .optimizeImage]
-        case .link: [.linkPreview, .aiTags, .embedding]
-        case .text, .markdown: [.aiTags, .embedding]
-        case .file: [.aiTags, .embedding]
+        case .image: [.ocr, .colors, .imageTags, .aiTags, .embedding, .autoTags, .optimizeImage]
+        case .link: [.linkPreview, .aiTags, .embedding, .autoTags]
+        case .text, .markdown: [.aiTags, .embedding, .autoTags]
+        case .file: [.aiTags, .embedding, .autoTags]
         }
     }
 }

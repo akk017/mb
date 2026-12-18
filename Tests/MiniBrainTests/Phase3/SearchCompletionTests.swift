@@ -24,9 +24,10 @@ import Testing
     }
 
     @Test func keywordsComplete() {
-        #expect(titles("ta") == ["tag:"])
-        #expect(titles("chair co") == ["color:"])
-        #expect(titles("t") == ["tag:", "type:"])
+        // Fields come first now (Search page), then the classic key: forms.
+        #expect(titles("ta") == ["tag", "tag:"])
+        #expect(titles("chair co") == ["content", "color", "color:"])
+        #expect(titles("t") == ["title", "text", "tag", "tag:", "type:"])
         #expect(titles("tag:").isEmpty == false)
         #expect(titles("walnut").isEmpty)
         #expect(titles("").isEmpty)
@@ -57,5 +58,37 @@ import Testing
         let s = SearchCompletion.suggestions(for: "tag:blu", context: ctx).first!
         let q = try QueryParser().parse(SearchCompletion.apply(s, to: "tag:blu"))
         #expect(q.filters == [.tag("blue sky")])
+    }
+
+    // MARK: Search page grammar
+
+    let rich = SearchCompletion.Context(tags: ["design", "living room"], customTypes: ["Products"], customFields: ["Price"])
+    func richTitles(_ text: String) -> [String] { SearchCompletion.suggestions(for: text, context: rich).map(\.title) }
+
+    @Test func fieldThenOperatorsThenValues() {
+        #expect(richTitles("ti") == ["title"])
+        #expect(richTitles("pr") == ["Price"])                                   // a field of a kind
+        #expect(richTitles("title ") == ["contains", "startswith", "endswith", "==", "!=", "not contains"])
+        #expect(richTitles("title st") == ["startswith"])
+        #expect(richTitles("tag ") == ["==", "!=", "contains", "startswith"])
+        #expect(richTitles("tag == ") == ["design", "living room"])
+        #expect(richTitles("kind == p") == ["pdfs", "Products"])
+        #expect(richTitles("after >= ") == ["last month", "last week", "this month", "this week", "today", "yesterday"])
+        #expect(richTitles("title contains walnut ") == ["and", "or", "and not"])
+        #expect(richTitles("title contains walnut o") == ["or"])
+    }
+
+    @Test func acceptingBuildsAValidQuery() throws {
+        var text = "ta"
+        for _ in 0..<3 {
+            let s = SearchCompletion.suggestions(for: text, context: rich).first!
+            text = SearchCompletion.apply(s, to: text)
+        }
+        // "tag " → "tag == " → "tag == design "
+        #expect(text == "tag == design ")
+        let lr = SearchCompletion.suggestions(for: "tag == liv", context: rich).first!
+        #expect(SearchCompletion.apply(lr, to: "tag == liv") == "tag == \"living room\" ")
+        let parsed = try QueryParser().parse(SearchCompletion.apply(lr, to: "tag == liv"))
+        #expect(parsed.filters == [.expression(.field(.init(.tag, .eq, .text("living room"))))])
     }
 }

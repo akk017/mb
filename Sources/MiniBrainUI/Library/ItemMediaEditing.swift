@@ -52,7 +52,11 @@ struct ItemImageSlot: View {
     let onOpen: () -> Void
     var onShowInFinder: (() -> Void)? = nil
     var onCopyPath: (() -> Void)? = nil
+    /// Double-click on the empty area: write Markdown (the item's note).
+    var onWriteMarkdown: (() -> Void)? = nil
     @State private var targeted = false
+
+    static let emptyHint = "Drop an image, or click to choose, or double-click to write Markdown"
 
     var locationActionsAvailable: Bool { image != nil && onShowInFinder != nil }
 
@@ -84,6 +88,7 @@ struct ItemImageSlot: View {
         .contextMenu {
             Button(image == nil ? "Choose Image…" : (isImageItem ? "Replace Image…" : "Change Cover…"), action: choose)
             if canRemove { Button("Remove Cover", role: .destructive, action: onRemove) }
+            if let onWriteMarkdown { Button("Write Markdown…", action: onWriteMarkdown) }
             if locationActionsAvailable {
                 Divider()
                 Button("Show in Finder") { onShowInFinder?() }
@@ -96,7 +101,9 @@ struct ItemImageSlot: View {
     private var emptyArea: some View {
         VStack(spacing: 6) {
             Icon(.image, size: 20)
-            Text("Drop an image, or click to choose").font(.system(size: 12.5))
+            Text(onWriteMarkdown == nil ? "Drop an image, or click to choose" : Self.emptyHint)
+                .font(.system(size: 12.5))
+                .multilineTextAlignment(.center)
         }
         .foregroundStyle(Theme.tertiary)
         .frame(maxWidth: .infinity, minHeight: 110)
@@ -104,6 +111,7 @@ struct ItemImageSlot: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .strokeBorder(Theme.divider, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
         .contentShape(Rectangle())
+        .onTapGesture(count: 2) { onWriteMarkdown?() }
         .onTapGesture(perform: choose)
     }
 

@@ -40,6 +40,16 @@ public enum TagMerger {
         }
     }
 
+    /// Auto Tags: attached with `source = auto`; never touch a tag already
+    /// on the item (user or AI) and never re-add one the user removed.
+    public static func applyAutoTags(_ tags: [String], to itemID: String, in db: Database) throws {
+        guard let item = try Item.fetchOne(db, key: itemID) else { return }
+        let skip = Set(suppressedTags(of: item) + (try ItemRepository.tags(for: itemID, in: db)).map { $0.name.lowercased() })
+        for tag in TagValidator.normalize(tags) where !skip.contains(tag) {
+            try ItemRepository.attachTag(tag, to: itemID, source: .auto, in: db)
+        }
+    }
+
     public static func suppressedTags(of item: Item) -> [String] {
         item.meta[suppressedKey]?.stringArray.map { $0.lowercased() } ?? []
     }

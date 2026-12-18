@@ -213,11 +213,15 @@ struct MarkdownView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case .code(_, let text):
-            Text(text)
-                .font(.system(size: compact ? 10.5 : 12.5, design: .monospaced))
-                .padding(compact ? 6 : 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.field, in: RoundedRectangle(cornerRadius: 6))
+            if compact {
+                Text(text)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.field, in: RoundedRectangle(cornerRadius: 6))
+            } else {
+                CodeBlockView(code: text)
+            }
         case .rule:
             Theme.divider.frame(height: 1).padding(.vertical, 4)
         case .table(let rows):
@@ -236,9 +240,62 @@ struct MarkdownView: View {
     }
 }
 
+/// Code block with a copy button (shown on hover; "Copied" for a moment).
+struct CodeBlockView: View {
+    let code: String
+    var pasteboard: any PasteboardWriting = NSPasteboard.general
+    @State private var hovering = false
+    @State private var copied = false
+
+    var body: some View {
+        // Never wrap code (diagrams, stack traces): scroll sideways instead.
+        ScrollView(.horizontal) {
+            Text(code)
+                .font(.system(size: 12.5, design: .monospaced))
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(10)
+                .padding(.trailing, 36) // room for the button
+        }
+        .overlayScrollers()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.field, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(alignment: .topTrailing) {
+                Button(action: copy) {
+                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .labelStyle(.iconOnly)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(copied ? Theme.accent : Theme.secondary)
+                .help(copied ? "Copied" : "Copy code")
+                .padding(6)
+                .opacity(hovering || copied ? 1 : 0)
+            }
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+
+    func copy() {
+        Self.copy(code, to: pasteboard)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            copied = false
+        }
+    }
+
+    @discardableResult
+    static func copy(_ code: String, to pasteboard: any PasteboardWriting) -> Bool {
+        pasteboard.clearContents()
+        return pasteboard.setString(code, forType: .string)
+    }
+}
+
 /// Panel section for MD items: Preview (rendered) | Edit (source, autosaves).
 struct MarkdownSection: View {
     let item: Item
+    var openEditor: () -> Void = {}
     let save: (String) throws -> Void
     @State private var mode: Mode = .preview
     @State private var draft = ""
@@ -249,12 +306,18 @@ struct MarkdownSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("", selection: $mode) {
-                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            HStack {
+                Picker("", selection: $mode) {
+                    ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 180)
+                Spacer()
+                Button("Open Editor", systemImage: "arrow.up.forward.app", action: openEditor)
+                    .buttonStyle(.borderless)
+                    .help("Edit in a window with line numbers and a live preview")
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 180)
             switch mode {
             case .preview:
                 if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

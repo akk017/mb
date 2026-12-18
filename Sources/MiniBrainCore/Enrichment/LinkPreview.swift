@@ -52,7 +52,9 @@ public struct LinkPreviewProcessor: EnrichmentProcessor {
         Log.shared.info("fetched host=\(host) title=\(preview.title?.isEmpty == false) image=\(preview.imageData?.count ?? 0)B", "link-preview")
         var meta: Meta = [:]
         // A cover the user picked wins over the page's preview image.
+        // …and a picture the user removed stays removed.
         let hasCustomCover = item.meta[ItemEditor.customPreviewKey]?.boolValue == true
+            || item.meta[ItemEditor.previewRemovedKey]?.boolValue == true
         if !hasCustomCover, let fetched = preview.imageData, !fetched.isEmpty {
             let webp = optimizeImages() ? ImageOptimizer.webp(from: fetched) : nil
             let data = webp ?? fetched

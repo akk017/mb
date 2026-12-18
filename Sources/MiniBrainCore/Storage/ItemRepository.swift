@@ -107,7 +107,7 @@ public struct ItemRepository: Sendable {
             sql: """
                 INSERT INTO item_tags(item_id, tag_id, source) VALUES (?, ?, ?)
                 ON CONFLICT(item_id, tag_id) DO UPDATE SET source =
-                    CASE WHEN item_tags.source = 'user' OR excluded.source = 'user' THEN 'user' ELSE 'ai' END
+                    CASE WHEN item_tags.source = 'user' OR excluded.source = 'user' THEN 'user' ELSE item_tags.source END
                 """,
             arguments: [itemID, tagID, source])
     }

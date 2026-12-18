@@ -249,7 +249,12 @@ struct GeneralSettingsTab: View {
             }
             Section("Drop Box") {
                 Toggle("Show drop box when dragging anything", isOn: $preferences.autoShowOnDrag)
-                Toggle("Auto-tag every drop", isOn: $preferences.autoTag)
+                Toggle("Auto Tags", isOn: $preferences.autoTag)
+                Text(OpenRouterDecisionScorer.loadKey() == nil
+                     ? "Auto Tags use on-device AI. Add an OpenRouter key in ~/.config/openrouter/api-key to also score tags with raven-1."
+                     : "Auto Tags use on-device AI, then send item text to OpenRouter (raven-1) and add only tags scored above 80%.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Toggle("Optimize images to WebP", isOn: $preferences.optimizeImages)
                     .help("Saved images and link previews are re-encoded as WebP when that makes them smaller. Animated GIFs are kept as they are.")
                     .help("Suggest tags with on-device AI for each new item. In the drop box: ← Off, → On, Return toggles.")

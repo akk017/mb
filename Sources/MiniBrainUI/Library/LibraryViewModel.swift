@@ -64,18 +64,46 @@ public final class LibraryViewModel {
     public var filters = LibraryFilters() {
         didSet {
             guard filters != oldValue else { return }
-            showingTrash = false // any filter row leaves Trash
+            showingTrash = false // any filter row leaves Trash …
+            if !enteringSearch { leaveSearch() } // … and the Search page
             scheduleSearch(immediate: true)
         }
     }
     /// Sidebar › Trash: list trashed items instead of searching.
     public var showingTrash = false {
-        didSet { if showingTrash != oldValue { clearSelection(); scheduleSearch(immediate: true) } }
+        didSet {
+            guard showingTrash != oldValue else { return }
+            if showingTrash { leaveSearch() }
+            clearSelection()
+            scheduleSearch(immediate: true)
+        }
+    }
+    /// Sidebar › Search: the query box page. Leaving it clears the query.
+    public private(set) var showingSearch = false
+    /// Bumped to focus the Search page's box (⌘F, clicking Search).
+    public private(set) var searchFocusRequest = 0
+    @ObservationIgnored private var enteringSearch = false
+
+    public func showSearch() {
+        enteringSearch = true
+        showingTrash = false
+        filters = LibraryFilters()
+        enteringSearch = false
+        showingSearch = true
+        searchFocusRequest += 1
+        scheduleSearch(immediate: true)
+    }
+
+    private func leaveSearch() {
+        guard showingSearch else { return }
+        showingSearch = false
+        searchText = ""
     }
     public private(set) var trashCount = 0
 
     /// Sidebar › All Items.
     public func showAllItems() {
+        leaveSearch()
         showingTrash = false
         filters = LibraryFilters()
     }

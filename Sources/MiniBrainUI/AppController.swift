@@ -25,19 +25,23 @@ public struct AppEnvironment: Sendable {
         let repository = ItemRepository(database: database, clock: clock)
         let services = LocalAIServices.make()
         let ocrEnabled: @Sendable () -> Bool = { AppPreferences.isOCREnabled() }
+        let decisionTags: @Sendable () -> Bool = { AppPreferences.areDecisionTagsEnabled() }
         let worker = EnrichmentWorker(
             database: database, blobs: blobs, clock: clock,
             processors: EnrichmentPipeline.processors(
                 services: services, ocrEnabled: ocrEnabled,
                 linkPreviewsEnabled: { AppPreferences.areLinkPreviewsEnabled() },
                 autoTagEnabled: { AppPreferences.isAutoTagEnabled() },
-                optimizeImages: { AppPreferences.isImageOptimizationEnabled() }))
+                optimizeImages: { AppPreferences.isImageOptimizationEnabled() })
+                + [AutoTagProcessor(database: database, scorer: OpenRouterDecisionScorer(),
+                                    embedder: services.embedder, isEnabled: decisionTags)])
         let capture = CaptureService(
             database: database, blobs: blobs, clock: clock, notifier: worker,
             isKindEnabled: { kind in
                 switch kind {
                 case .ocr: ocrEnabled()
                 case .aiTags, .imageTags: AppPreferences.isAutoTagEnabled()
+                case .autoTags: decisionTags()
                 case .optimizeImage: AppPreferences.isImageOptimizationEnabled()
                 default: true
                 }
@@ -46,6 +50,11 @@ public struct AppEnvironment: Sendable {
         let now = clock.now
         _ = try? database.writer.write { db in
             try EnrichmentQueue.backfill(.linkPreview, forType: .link, now: now, in: db)
+            // Auto Tags for items saved before them (once per item, slowest last).
+            if decisionTags() {
+                for type in ItemType.allCases { try EnrichmentQueue.backfill(.autoTags, forType: type, now: now, in: db) }
+                try EnrichmentQueue.rearmFailed(.autoTags, now: now, in: db)
+            }
             // Convert images already in the library to WebP (once per item).
             if AppPreferences.isImageOptimizationEnabled() {
                 try EnrichmentQueue.backfill(.optimizeImage, forType: .image, now: now, in: db)
@@ -53,7 +62,7 @@ public struct AppEnvironment: Sendable {
             }
         }
         let customTypes = CustomTypeRepository(database: database, clock: clock)
-        let parser = QueryParser(customTypeExists: { customTypes.exists(named: $0) })
+        let parser = QueryParser(customTypeExists: { customTypes.exists(named: $0) }, customFieldExists: { customTypes.fieldExists(named: $0) })
         let search = SmartSearch(
             database: database, embedder: services.embedder, translator: services.translator, parser: parser)
         return AppEnvironment(
@@ -140,7 +149,7 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
         return CSVTransfer(
             importer: CSVImporter(items: items),
             exporter: CSVExporter(repository: env.repository, customTypes: env.customTypes, blobs: env.blobs),
-            search: SearchService(database: env.database, parser: QueryParser(customTypeExists: { types.exists(named: $0) })))
+            search: SearchService(database: env.database, parser: QueryParser(customTypeExists: { types.exists(named: $0) }, customFieldExists: { types.fieldExists(named: $0) })))
     }
 
     /// Local HTTP API for scripts (Settings › API; off by default).
@@ -153,7 +162,7 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
             }
             return LocalAPI(
                 capture: env.capture, repository: env.repository, customTypes: types,
-                search: SearchService(database: env.database, parser: QueryParser(customTypeExists: { types.exists(named: $0) })),
+                search: SearchService(database: env.database, parser: QueryParser(customTypeExists: { types.exists(named: $0) }, customFieldExists: { types.fieldExists(named: $0) })),
                 token: token, onChange: refresh,
                 optimizeImages: { AppPreferences.isImageOptimizationEnabled() })
         }

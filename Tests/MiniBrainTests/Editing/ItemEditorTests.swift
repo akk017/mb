@@ -148,7 +148,9 @@ final class EditNotifier: EnrichmentNotifying, @unchecked Sendable {
         #expect(!env.blobs.exists(old))
     }
 
-    @Test func removingCoverRestoresFetchedPreviewForLinks() throws {
+    // Remove Cover now leaves no picture (it used to re-fetch the page preview,
+    // so a thumbnail came back).
+    @Test func removingCoverDeletesThumbnailAndKeepsItRemoved() async throws {
         let env = try TestEnv()
         let item = try env.makeItem(.link, url: "https://a.com")
         let ed = editor(env)
@@ -157,8 +159,28 @@ final class EditNotifier: EnrichmentNotifying, @unchecked Sendable {
         let cleared = try ed.removeImage(for: item.id)
         #expect(cleared.meta["preview_blob"] == nil)
         #expect(cleared.meta[ItemEditor.customPreviewKey] == nil)
+        #expect(cleared.meta[ItemEditor.previewRemovedKey] == true)
         #expect(!env.blobs.exists(cover))
-        #expect(try jobs(env, item.id).contains { $0.kind == .linkPreview && $0.status == .pending })
+        #expect(try !jobs(env, item.id).contains { $0.kind == .linkPreview && $0.status == .pending })
+        // A later preview refresh doesn't bring the image back…
+        struct Fetcher: LinkPreviewFetching {
+            func preview(for url: URL) async throws -> LinkPreview { LinkPreview(title: "T", imageData: try Fixtures.data("red.png")) }
+        }
+        let processor = LinkPreviewProcessor(fetcher: Fetcher(), isEnabled: { true }, optimizeImages: { false })
+        let result = try await processor.process(cleared, context: EnrichmentContext(blobs: env.blobs, tags: []))
+        #expect(result.meta["preview_blob"] == nil)
+        // …until the user picks a new picture.
+        let again = try ed.setImage(try Fixtures.data("red.png"), for: item.id)
+        #expect(again.meta[ItemEditor.previewRemovedKey] == nil)
+    }
+
+    @Test func removingAFetchedPreviewDeletesItsFile() throws {
+        let env = try TestEnv()
+        let fetched = try env.blobs.store(try Fixtures.data("red.png"), fileExtension: "png").hash
+        let item = try env.makeItem(.link, url: "https://b.com", meta: ["preview_blob": .string(fetched)])
+        _ = try editor(env).removeImage(for: item.id)
+        #expect(!env.blobs.exists(fetched))
+        #expect(try env.repo.fetch(item.id)?.meta["preview_blob"] == nil)
     }
 
     @Test func linkPreviewRefreshKeepsCustomCover() async throws {

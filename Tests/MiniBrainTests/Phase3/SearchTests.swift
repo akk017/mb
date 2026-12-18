@@ -48,7 +48,8 @@ func day(_ s: String) -> Date {
         #expect(q.filters == [.after(day("2024-01-31")), .before(day("2024-03-01"))])
     }
 
-    @Test(arguments: ["after:2024-13-01", "before:2024-02-30", "after:yesterday", "before:2024-1-1", "after:20240101"])
+    // yesterday / 2024-1-1 / 20240101 are valid dates now (Search page accepts many formats).
+    @Test(arguments: ["after:2024-13-01", "before:2024-02-30", "after:someday", "before:2024-99", "after:31/02/2026"])
     func invalidDateThrows(input: String) {
         #expect(throws: MiniBrainError.self) { try parser.parse(input) }
     }

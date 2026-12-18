@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Foundation
+import MiniBrainCore
 import Observation
 import SwiftUI
 
@@ -315,6 +316,11 @@ public final class AppPreferences {
 
     public nonisolated static func isImageOptimizationEnabled(defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: "optimizeImages") as? Bool ?? true
+    }
+
+    /// raven-1 scoring: the Auto Tags switch plus an OpenRouter key.
+    public nonisolated static func areDecisionTagsEnabled(defaults: UserDefaults = .standard) -> Bool {
+        isAutoTagEnabled(defaults: defaults) && OpenRouterDecisionScorer.loadKey() != nil
     }
 
     public nonisolated static func isAutoTagEnabled(defaults: UserDefaults = .standard) -> Bool {

@@ -295,10 +295,7 @@ struct ResizeHandleView: NSViewRepresentable {
 
 struct LibrarySidebar: View {
     @Bindable var model: LibraryViewModel
-    @FocusState private var searchFocused: Bool
-    @State private var hintIndex = 0
-    @State private var completionIndex = 0
-    @State private var completionsDismissedFor: String?
+    @AppStorage("sidebar.kindsCollapsed") private var kindsCollapsed = false
     @AppStorage("sidebar.tagsCollapsed") private var tagsCollapsed = false
     @AppStorage("sidebar.colorsCollapsed") private var colorsCollapsed = false
     static let colors = ["red", "orange", "yellow", "green", "blue", "purple", "pink", "brown", "black", "white", "gray"]
@@ -306,33 +303,35 @@ struct LibrarySidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 38) // traffic lights
-            searchField
-                .padding(.horizontal, 10)
-                .padding(.bottom, 10)
-                .zIndex(1) // completion list floats over the rows below
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    row("All Items", icon: .layoutGrid, selected: model.filters == LibraryFilters() && !model.showingTrash) {
+                    row("All Items", icon: .layoutGrid,
+                        selected: model.filters == LibraryFilters() && !model.showingTrash && !model.showingSearch) {
                         model.showAllItems()
                     }
+                    row("Search", icon: .search, selected: model.showingSearch) { model.showSearch() }
                     row("Today", icon: .calendar, selected: model.filters.addedToday) {
                         model.filters.addedToday.toggle()
-                    }
-                    ForEach(ItemType.sidebarOrder, id: \.self) { type in
-                        row(type.displayName, icon: type.icon, selected: model.filters.type == type && !model.showingTrash) {
-                            model.filters.type = model.filters.type == type ? nil : type
-                        }
-                    }
-                    // Custom kinds (e.g. Products) sit with the built-in kinds.
-                    ForEach(model.customTypes) { type in
-                        let on = model.filters.customType?.caseInsensitiveCompare(type.name) == .orderedSame && !model.showingTrash
-                        row(type.name, icon: .layers, selected: on) {
-                            model.filters.customType = on ? nil : type.name
-                        }
                     }
                     row(model.trashCount > 0 ? "Trash (\(model.trashCount))" : "Trash", icon: .trash,
                         selected: model.showingTrash) {
                         model.showingTrash = true
+                    }
+
+                    header("Kind", isCollapsed: $kindsCollapsed)
+                    if !kindsCollapsed {
+                        ForEach(ItemType.sidebarOrder, id: \.self) { type in
+                            row(type.displayName, icon: type.icon, selected: model.filters.type == type && !model.showingTrash) {
+                                model.filters.type = model.filters.type == type ? nil : type
+                            }
+                        }
+                        // Custom kinds (e.g. Products) sit with the built-in kinds.
+                        ForEach(model.customTypes) { type in
+                            let on = model.filters.customType?.caseInsensitiveCompare(type.name) == .orderedSame && !model.showingTrash
+                            row(type.name, icon: .layers, selected: on) {
+                                model.filters.customType = on ? nil : type.name
+                            }
+                        }
                     }
 
                     if !model.allTags.isEmpty {
@@ -381,110 +380,10 @@ struct LibrarySidebar: View {
             .scrollIndicators(.never)
         }
         .background(Theme.sidebar)
-    }
-
-    private var completions: [SearchCompletion.Suggestion] {
-        guard searchFocused, completionsDismissedFor != model.searchText else { return [] }
-        return SearchCompletion.suggestions(
-            for: model.searchText,
-            context: .init(tags: model.allTags, customTypes: model.customTypes.map(\.name)))
-    }
-
-    private func accept(_ suggestion: SearchCompletion.Suggestion) {
-        model.searchText = SearchCompletion.apply(suggestion, to: model.searchText)
-        completionIndex = 0
-        searchFocused = true
-    }
-
-    private var hint: String {
-        let hints = SearchHints.examples(customTypes: model.customTypes.map(\.name), tags: model.allTags)
-        return hints[hintIndex % hints.count]
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Icon(.search, size: 14).foregroundStyle(Theme.secondary)
-            TextField("Search", text: $model.searchText, prompt: Text(""))
-                .textFieldStyle(.plain)
-                .font(.system(size: 13))
-                .focused($searchFocused)
-                .overlay(alignment: .leading) {
-                    if model.searchText.isEmpty {
-                        Text(hint)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.tertiary)
-                            .lineLimit(1)
-                            .id(hint)
-                            .transition(.opacity.combined(with: .offset(y: 4)))
-                            .allowsHitTesting(false)
-                    }
-                }
-                .animation(.easeInOut(duration: 0.35), value: hintIndex)
-                .onKeyPress(.downArrow) { moveCompletion(1) }
-                .onKeyPress(.upArrow) { moveCompletion(-1) }
-                .onKeyPress(.tab) { acceptCurrentCompletion() }
-                .onKeyPress(.return) { acceptCurrentCompletion() }
-                .onSubmit { model.searchNow() } // Return with no suggestion: search without waiting
-                .onKeyPress(.escape) {
-                    if completions.isEmpty {
-                        searchFocused = false // Esc leaves the search box
-                    } else {
-                        completionsDismissedFor = model.searchText
-                    }
-                    return .handled
-                }
-                .onChange(of: model.searchText) {
-                    completionIndex = 0
-                    if completionsDismissedFor != model.searchText { completionsDismissedFor = nil }
-                }
-                .task {
-                    // Cycle example queries while the box is empty.
-                    while !Task.isCancelled {
-                        try? await Task.sleep(nanoseconds: 3_500_000_000)
-                        if model.searchText.isEmpty { hintIndex += 1 }
-                    }
-                }
-            if !model.searchText.isEmpty {
-                Button { model.searchText = "" } label: { Icon(.circleX, size: 14) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.tertiary)
-            } else {
-                Text("⌘F")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Theme.tertiary)
-                    .padding(.horizontal, 4).padding(.vertical, 1)
-                    .background(Theme.field, in: RoundedRectangle(cornerRadius: 3))
-            }
-        }
-        .padding(.horizontal, 9)
-        .frame(height: 30)
-        .background(Theme.field, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(alignment: .topLeading) {
-            let items = completions
-            if !items.isEmpty {
-                CompletionList(items: items, selected: min(completionIndex, items.count - 1), onPick: accept)
-                    .offset(y: 34)
-            }
-        }
-        .background { Button("") { searchFocused = true }.keyboardShortcut("f").opacity(0) }
-        .help("Search  (kind:image tag:work color:red meta.price<100)")
+        .background { Button("") { model.showSearch() }.keyboardShortcut("f").opacity(0) } // ⌘F → Search page
     }
 
     /// Section header; click to collapse/expand (remembered).
-    private func moveCompletion(_ delta: Int) -> KeyPress.Result {
-        let count = completions.count
-        guard count > 0 else { return .ignored }
-        completionIndex = (min(completionIndex, count - 1) + delta + count) % count
-        return .handled
-    }
-
-    private func acceptCurrentCompletion() -> KeyPress.Result {
-        let items = completions
-        guard !items.isEmpty else { return .ignored }
-        accept(items[min(completionIndex, items.count - 1)])
-        return .handled
-    }
-
     private func header(_ title: String, count: Int? = nil, isCollapsed: Binding<Bool>) -> some View {
         Button { withAnimation(.snappy(duration: 0.18)) { isCollapsed.wrappedValue.toggle() } } label: {
             HStack(spacing: 5) {
@@ -554,7 +453,6 @@ struct CompletionList: View {
         .keepsTextFocus() // clicking a suggestion must not end editing first
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.divider))
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
     }
 
     @ViewBuilder
@@ -574,8 +472,15 @@ struct CompletionList: View {
                     .foregroundStyle(Theme.secondary)
                 Text(item.title).font(.system(size: 13))
             }
-        case .keyword:
+        case .keyword, .op, .logic:
             Text(item.title).font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.primary)
+        case .field:
+            HStack(spacing: 7) {
+                Text(item.title).font(.system(size: 13))
+                Text("field").font(.system(size: 11)).foregroundStyle(Theme.tertiary)
+            }
+        case .value:
+            Text(item.title).font(.system(size: 13))
         }
     }
 }
@@ -622,6 +527,10 @@ struct GalleryView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            if model.showingSearch {
+                SearchPage(model: model).zIndex(1) // suggestions float over the results
+                Theme.divider.frame(height: 1)
+            }
             Group {
                 if model.showsEmptyLibrary {
                     ContentUnavailableView {
@@ -698,7 +607,9 @@ struct GalleryView: View {
 
     private var topBar: some View {
         HStack(spacing: 6) {
-            Icon(.brain, size: 16).foregroundStyle(Theme.secondary)
+            // The app's own brain glyph (same as the menu bar icon).
+            Image(nsImage: MenuBarIcon.image).renderingMode(.template).resizable()
+                .frame(width: 17, height: 17).foregroundStyle(Theme.secondary)
             Text("Library").foregroundStyle(Theme.secondary)
             if let crumb {
                 Text("/").foregroundStyle(Theme.tertiary)
@@ -722,6 +633,7 @@ struct GalleryView: View {
 
     private var crumb: (title: String, icon: LucideIcon)? {
         if model.showingTrash { return ("Trash", .trash) }
+        if model.showingSearch { return ("Search", .search) }
         let f = model.filters
         if let name = f.customType { return (name, .layers) }
         if let type = f.type { return (type.displayName, type.icon) }
@@ -987,6 +899,9 @@ struct ItemPropertiesPanel: View {
     @State private var title = ""
     @State private var saverBox = SaverBox()
     @State private var showTagEditor = false
+    @State private var showAutoTags = false
+    /// Settings › Auto Tags. Off: no Auto Tags row; machine tags show under Tags.
+    @AppStorage(AppPreferences.Keys.autoTag) private var autoTagsOn = true
     @State private var errorText: String?
 
     var body: some View {
@@ -1005,6 +920,9 @@ struct ItemPropertiesPanel: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         PropertyRow(icon: .list, label: "Tags") { tagsValue }
+                        if autoTagsOn {
+                            PropertyRow(icon: .sparkles, label: "Auto Tags") { autoTagsValue }
+                        }
                         PropertyRow(icon: model.customType(for: item) == nil ? item.type.icon : .layers, label: "Kind") {
                             kindMenu
                         }
@@ -1012,9 +930,17 @@ struct ItemPropertiesPanel: View {
                             Text(item.createdAt.formatted(date: .long, time: .shortened))
                         }
                         PropertyRow(icon: .alignLeft, label: "Note", alignTop: true) {
-                            InlineText(value: item.note, placeholder: "Empty", multiline: true) { new in
-                                run { try model.saveNote(new, for: item.id) }
+                            // The note is Markdown: click to write it in the editor window.
+                            Button(action: openNoteEditor) {
+                                Text(item.note.isEmpty ? "Empty" : MarkdownBlock.plainText(item.note).components(separatedBy: "\n").first ?? "")
+                                    .foregroundStyle(item.note.isEmpty ? Theme.tertiary : Theme.primary)
+                                    .lineLimit(1)
+                                    .padding(.vertical, 5)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .help("Write the note in Markdown")
                         }
                         if let path = actions.filePath(for: item) {
                             PropertyRow(icon: .folder, label: "File Path") { FilePathValue(path: path, item: item, actions: actions) }
@@ -1087,8 +1013,14 @@ struct ItemPropertiesPanel: View {
         .frame(height: 46)
     }
 
+    /// Tags row: only your tags while Auto Tags has its own row, else all.
+    private var tagsRow: [ItemTag] {
+        let all = model.tags(for: item.id)
+        return autoTagsOn ? all.filter { $0.source == .user } : all
+    }
+
     private var tagsValue: some View {
-        let tags = model.tags(for: item.id)
+        let tags = tagsRow
         return HStack(spacing: 4) {
             if tags.isEmpty {
                 Text("Empty").foregroundStyle(Theme.tertiary)
@@ -1107,9 +1039,33 @@ struct ItemPropertiesPanel: View {
         }
         .popover(isPresented: $showTagEditor, arrowEdge: .bottom) {
             TagEditor(
-                tags: model.tags(for: item.id).map(\.name),
+                tags: tagsRow.map(\.name),
                 allTags: model.allTags,
                 onAdd: { name in run { try model.addTag(name, to: item.id) } },
+                onRemove: { name in run { try model.removeTag(name, from: item.id) } })
+        }
+    }
+
+    /// Machine-added tags: on-device suggestions and decision-model tags
+    /// scored above 80%. Added in the background.
+    /// Click to keep one (it becomes a normal tag) or remove it (never re-added).
+    private var autoTagsValue: some View {
+        let tags = model.tags(for: item.id).filter { $0.source != .user }.map(\.name)
+        return Group {
+            if tags.isEmpty {
+                Text("None").foregroundStyle(Theme.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollingChipRow(names: tags, fadeColor: Theme.panel)
+                    .contentShape(Rectangle())
+                    .onTapGesture { showAutoTags = true }
+                    .help("Keep or remove auto tags")
+            }
+        }
+        .popover(isPresented: $showAutoTags, arrowEdge: .bottom) {
+            AutoTagsEditor(
+                tags: model.tags(for: item.id).filter { $0.source != .user }.map(\.name),
+                onKeep: { name in run { try model.addTag(name, to: item.id) } },
                 onRemove: { name in run { try model.removeTag(name, from: item.id) } })
         }
     }
@@ -1186,6 +1142,14 @@ struct ItemPropertiesPanel: View {
     @ViewBuilder
     private var preview: some View {
         imageSlot
+        if item.type != .markdown, !item.note.isEmpty {
+            // The note, rendered; double-click to edit.
+            MarkdownView(source: item.note)
+                .padding(.top, 16)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2, perform: openNoteEditor)
+                .help("Double-click to edit")
+        }
         switch item.type {
         case .image, .pdf:
             // Extracted text (PDF text, OCR) stays searchable but isn't shown
@@ -1202,7 +1166,7 @@ struct ItemPropertiesPanel: View {
         case .text:
             if !item.content.isEmpty { contentText }
         case .markdown:
-            MarkdownSection(item: item) { text in try model.saveMarkdown(text, for: item.id) }
+            MarkdownSection(item: item, openEditor: openNoteEditor) { text in try model.saveMarkdown(text, for: item.id) }
                 .padding(.top, 14)
         case .file:
             EmptyView()
@@ -1211,18 +1175,30 @@ struct ItemPropertiesPanel: View {
 
     /// Every item has an editable picture: image items replace theirs, others
     /// get a cover (drop an image, click to choose, or Remove).
+    /// Markdown editor window for this item: an MD item's document, any
+    /// other item's note.
+    private func openNoteEditor() {
+        let id = item.id
+        let isMarkdown = item.type == .markdown
+        MarkdownEditorWindows.open(id: id, title: item.title, text: isMarkdown ? item.content : item.note) { [model] text in
+            if isMarkdown { try model.saveMarkdown(text, for: id) } else { try model.saveNote(text, for: id) }
+        }
+    }
+
     private var imageSlot: some View {
         let thumb = actions.thumbnail(for: item)
         let image = thumb.flatMap { ThumbnailCache.image(for: $0.url, type: $0.isPreview ? .image : item.type, maxPixel: 1200) }
         return ItemImageSlot(
             image: image,
             isImageItem: item.type == .image,
-            canRemove: item.meta[ItemEditor.customPreviewKey]?.boolValue == true,
+            // Any cover or fetched link preview can be removed (not an image item's own picture).
+            canRemove: item.type != .image && item.meta[LinkPreviewProcessor.previewBlobKey] != nil,
             onImage: { data in run { try model.setImage(data, for: item.id) } },
             onRemove: { run { try model.removeImage(for: item.id) } },
             onOpen: { actions.openPicture(item) },
             onShowInFinder: actions.imageURL(for: item) == nil ? nil : { actions.showImageInFinder(item) },
-            onCopyPath: actions.imageURL(for: item) == nil ? nil : { actions.copyImagePath(item) })
+            onCopyPath: actions.imageURL(for: item) == nil ? nil : { actions.copyImagePath(item) },
+            onWriteMarkdown: openNoteEditor)
             .padding(.bottom, item.type == .text && !item.content.isEmpty ? 4 : 0)
     }
 
@@ -1567,4 +1543,37 @@ extension View {
 func releaseFocus() {
     guard let window = NSApp.keyWindow else { return }
     window.makeFirstResponder(window.contentView)
+}
+
+/// Popover for Auto Tags: ✓ keeps a tag as a normal tag, × removes it for good.
+struct AutoTagsEditor: View {
+    let tags: [String]
+    let onKeep: (String) -> Void
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if tags.isEmpty {
+                Text("None").foregroundStyle(Theme.tertiary).padding(6)
+            }
+            ForEach(tags, id: \.self) { name in
+                HStack(spacing: 8) {
+                    TagChip(name: name)
+                    Spacer(minLength: 12)
+                    Button { onKeep(name) } label: { Icon(.check, size: 14) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.secondary)
+                        .help("Keep as tag")
+                    Button { onRemove(name) } label: { Icon(.x, size: 14) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.tertiary)
+                        .help("Remove")
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 26)
+            }
+        }
+        .padding(8)
+        .frame(minWidth: 200)
+    }
 }

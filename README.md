@@ -9,6 +9,7 @@ natural-language search. Everything stays on your Mac: no account, no cloud. (On
 - Menu bar icon only; no Dock icon
 - ⌘V (or the paste button) in the drop box saves the clipboard
 - Drop (or ⌘V) several files at once: each becomes its own item
+- Every item's Note is Markdown: write it in a full editor window (line numbers, toolbar, live preview); it shows rendered in the item panel
 - Library: ⌘-click / ⇧-click / ⌘A to select several items for bulk tag, kind or move to Trash; sidebar › Trash to put back, delete permanently or Empty Trash
 - Dragging anything from any app pops the drop box up; it hides again after you drop or let go (except while an app under Settings › General › Excluded Apps is in front, or open)
 - **Custom kinds** (Settings › Kinds): e.g. “Products” with your own fields — Text, Large Text,
@@ -34,15 +35,27 @@ natural-language search. Everything stays on your Mac: no account, no cloud. (On
 | CSV | Import a CSV into a kind (one row per item, columns → title/url/tags/image/fields, previewed and validated) from Settings › Kinds, by dropping a `.csv` on the drop box, or via the API; export any type to CSV (re-importable). |
 | Natural language | Sentence-like queries ("red chairs I saved under 500") are turned into the same structured query via Foundation Models, with a plain full-text fallback. |
 
-### Search syntax
+### Search syntax (sidebar › Search, ⌘F)
+
+Plain words and quotes do full-text search. Add field conditions and logic:
 
 ```
-walnut "mid century" kind:image tag:wishlist tag:"living room"
-after:2024-01-01 before:2024-07-01 color:red meta.price<500 meta.brand=ikea
+walnut "mid century" kind:image tag:"living room" meta.price<500     # classic, still works
+title contains "walnut"            url startswith "https://github"
+note endswith todo                 title not contains draft
+tag == design                      kind == "Images"     kind in (pdfs, markdown)
+after >= 2-Nov-2026                before <= 2 Nov 2026
+created == last week               updated >= "3 days ago"
+Price > 300                        "Buy Link" contains amazon          # fields of your kinds
+(title contains desk and kind == pdf) or tag == lighting
 ```
 
-`kind:` accepts text, link, image, pdf, md, files (plurals and a few aliases work) or a custom kind's name; built-in kinds match only items without a custom kind. `type:` is the old name and still works.
-`after:` is inclusive, `before:` exclusive. Unknown `key:value` pairs are searched as text.
+- **Fields:** title, note, content, text (all text fields), url, tag, kind, color, created, updated, after, before, `meta.<key>`, or any field of your kinds.
+- **Operators:** contains, not contains, startswith / starts with, endswith, ==, !=, <, <=, >, >=, `in (a, b)`, `not in (…)`.
+- **Logic:** `and` / `&&` (or just a space), `or` / `||`, `not` / `!`, parentheses.
+- **Dates:** 2026-11-02, 2-Nov-2026, 2 Nov 2026, Nov 2 2026, November 2, 2026, 02/11/2026 (day/month by locale), Nov 2026 (whole month), 2026, today, yesterday, 3 days ago, this/last week|month|year.
+- `kind:` accepts text, link, image, pdf, md, files or a custom kind's name; built-in kinds match only items without a custom kind. `type:` still works.
+- A misspelled field is reported (`unknown field 'titel' — did you mean title?`).
 
 ## Local API (Python & scripts)
 

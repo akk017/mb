@@ -37,49 +37,157 @@ public enum SearchSQLBuilder {
         var clauses = ["items.trashed_at IS NULL"]
         var args: [DatabaseValue] = []
         for filter in filters {
-            switch filter {
-            case .type(let type):
-                // Built-in kinds list only items without a custom kind
-                // (Products items show under Products, not Images).
-                clauses.append("items.type = ? AND items.custom_type_id IS NULL")
-                args.append(type.rawValue.databaseValue)
-            case .customType(let name):
-                clauses.append("items.custom_type_id IN (SELECT id FROM custom_types WHERE name = ? COLLATE NOCASE)")
-                args.append(name.databaseValue)
-            case .tag(let tag):
-                clauses.append("""
-                    EXISTS (SELECT 1 FROM item_tags it JOIN tags t ON t.id = it.tag_id \
-                    WHERE it.item_id = items.id AND t.name = ? COLLATE NOCASE)
-                    """)
-                args.append(tag.databaseValue)
-            case .after(let date):
-                clauses.append("items.created_at >= ?")
-                args.append(date.databaseValue)
-            case .before(let date):
-                clauses.append("items.created_at < ?")
-                args.append(date.databaseValue)
-            case .color(let color):
-                clauses.append("""
-                    EXISTS (SELECT 1 FROM json_each(items.meta, '$.colors') \
-                    WHERE json_each.value = ? COLLATE NOCASE)
-                    """)
-                args.append(color.databaseValue)
-            case .meta(let key, let op, let value):
-                // Key is validated by the parser; still passed as an argument.
-                switch value {
-                case .number(let n):
-                    clauses.append("json_extract(items.meta, ?) \(op.rawValue) ?")
-                    args.append(("$." + key).databaseValue)
-                    args.append(n.databaseValue)
-                case .string(let s):
-                    let collate = (op == .eq || op == .ne) ? " COLLATE NOCASE" : ""
-                    clauses.append("json_extract(items.meta, ?) \(op.rawValue) ?\(collate)")
-                    args.append(("$." + key).databaseValue)
-                    args.append(s.databaseValue)
-                }
-            }
+            let (sql, a) = clause(filter)
+            clauses.append(sql)
+            args += a
         }
         return (clauses, args)
+    }
+
+    static func clause(_ filter: SearchFilter) -> (String, [DatabaseValue]) {
+        switch filter {
+        case .type(let type):
+            // Built-in kinds list only items without a custom kind
+            // (Products items show under Products, not Images).
+            return ("items.type = ? AND items.custom_type_id IS NULL", [type.rawValue.databaseValue])
+        case .customType(let name):
+            return ("items.custom_type_id IN (SELECT id FROM custom_types WHERE name = ? COLLATE NOCASE)", [name.databaseValue])
+        case .tag(let tag):
+            return ("""
+                EXISTS (SELECT 1 FROM item_tags it JOIN tags t ON t.id = it.tag_id \
+                WHERE it.item_id = items.id AND t.name = ? COLLATE NOCASE)
+                """, [tag.databaseValue])
+        case .after(let date):
+            return ("items.created_at >= ?", [date.databaseValue])
+        case .before(let date):
+            return ("items.created_at < ?", [date.databaseValue])
+        case .color(let color):
+            return ("""
+                EXISTS (SELECT 1 FROM json_each(items.meta, '$.colors') \
+                WHERE json_each.value = ? COLLATE NOCASE)
+                """, [color.databaseValue])
+        case .meta(let key, let op, let value):
+            // Key is validated by the parser; still passed as an argument.
+            switch value {
+            case .number(let n):
+                return ("json_extract(items.meta, ?) \(op.rawValue) ?", [("$." + key).databaseValue, n.databaseValue])
+            case .string(let str):
+                let collate = (op == .eq || op == .ne) ? " COLLATE NOCASE" : ""
+                return ("json_extract(items.meta, ?) \(op.rawValue) ?\(collate)", [("$." + key).databaseValue, str.databaseValue])
+            }
+        case .expression(let expr):
+            return compile(expr)
+        }
+    }
+
+    // MARK: - Expressions
+
+    static func compile(_ expr: QueryExpr) -> (String, [DatabaseValue]) {
+        switch expr {
+        case .and(let items), .or(let items):
+            guard !items.isEmpty else { return ("1", []) }
+            let parts = items.map(compile)
+            let joiner = if case .and = expr { " AND " } else { " OR " }
+            return ("(" + parts.map(\.0).joined(separator: joiner) + ")", parts.flatMap(\.1))
+        case .not(let inner):
+            let (sql, args) = compile(inner)
+            return ("NOT (\(sql))", args)
+        case .term(let term):
+            guard let match = matchExpression([term]) else { return ("1", []) }
+            return ("items.rowid IN (SELECT rowid FROM items_fts WHERE items_fts MATCH ?)", [match.databaseValue])
+        case .filter(let filter):
+            let (sql, args) = clause(filter)
+            return ("(\(sql))", args)
+        case .field(let p):
+            return predicate(p)
+        }
+    }
+
+    /// `%` / `_` / `\` are literal in LIKE patterns built from user text.
+    static func likeEscaped(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
+    }
+
+    /// Text comparison on a column expression.
+    static func textCondition(_ column: String, _ op: FieldOperator, _ value: FieldValue) -> (String, [DatabaseValue]) {
+        switch (op, value) {
+        case (.lt, .number(let n)), (.le, .number(let n)), (.gt, .number(let n)), (.ge, .number(let n)),
+             (.eq, .number(let n)), (.ne, .number(let n)):
+            let sqlOp = op == .eq ? "=" : op == .ne ? "<>" : op.rawValue
+            return ("(\(column) IS NOT NULL AND CAST(\(column) AS REAL) \(sqlOp) ?)", [n.databaseValue])
+        default: break
+        }
+        let text: String = switch value {
+        case .text(let t): t
+        case .number(let n): n == n.rounded() ? String(Int(n)) : String(n)
+        default: ""
+        }
+        let col = "coalesce(\(column), '')"
+        switch op {
+        case .contains: return ("instr(lower(\(col)), lower(?)) > 0", [text.databaseValue])
+        case .notContains: return ("instr(lower(\(col)), lower(?)) = 0", [text.databaseValue])
+        case .startsWith: return ("\(col) LIKE ? ESCAPE '\\'", [(likeEscaped(text) + "%").databaseValue])
+        case .endsWith: return ("\(col) LIKE ? ESCAPE '\\'", [("%" + likeEscaped(text)).databaseValue])
+        case .eq: return ("\(col) = ? COLLATE NOCASE", [text.databaseValue])
+        case .ne: return ("\(col) <> ? COLLATE NOCASE", [text.databaseValue])
+        case .lt, .le, .gt, .ge: return ("\(col) \(op.rawValue) ? COLLATE NOCASE", [text.databaseValue])
+        }
+    }
+
+    static func predicate(_ p: FieldPredicate) -> (String, [DatabaseValue]) {
+        switch p.field {
+        case .title: return textCondition("items.title", p.op, p.value)
+        case .note: return textCondition("items.note", p.op, p.value)
+        case .content: return textCondition("items.content", p.op, p.value)
+        case .url: return textCondition("coalesce(items.url, json_extract(items.meta, '$.source_url'))", p.op, p.value)
+        case .text:
+            let columns = ["items.title", "items.note", "items.content", "coalesce(items.url, json_extract(items.meta, '$.source_url'))"]
+            let parts = columns.map { textCondition($0, p.op, p.value) }
+            // Negative operators must hold for every column; positive ones for any.
+            let joiner = (p.op == .notContains || p.op == .ne) ? " AND " : " OR "
+            return ("(" + parts.map(\.0).joined(separator: joiner) + ")", parts.flatMap(\.1))
+        case .tag:
+            let negative = p.op == .ne || p.op == .notContains
+            let positiveOp: FieldOperator = p.op == .ne ? .eq : p.op == .notContains ? .contains : p.op
+            let (cond, args) = textCondition("t.name", positiveOp, p.value)
+            let sql = "EXISTS (SELECT 1 FROM item_tags it JOIN tags t ON t.id = it.tag_id WHERE it.item_id = items.id AND \(cond))"
+            return (negative ? "NOT \(sql)" : sql, args)
+        case .kind:
+            let (sql, args): (String, [DatabaseValue]) = switch p.value {
+            case .kind(let t): clause(.type(t))
+            case .customKind(let name): clause(.customType(name))
+            default: ("0", [])
+            }
+            return (p.op == .ne ? "NOT (\(sql))" : "(\(sql))", args)
+        case .color:
+            guard case .text(let c) = p.value else { return ("0", []) }
+            let (sql, args) = clause(.color(c))
+            return (p.op == .ne ? "NOT \(sql)" : sql, args)
+        case .created, .updated:
+            guard case .dates(let r) = p.value else { return ("0", []) }
+            let col = p.field == .created ? "items.created_at" : "items.updated_at"
+            switch p.op {
+            case .eq: return ("(\(col) >= ? AND \(col) < ?)", [r.start.databaseValue, r.end.databaseValue])
+            case .ne: return ("(\(col) < ? OR \(col) >= ?)", [r.start.databaseValue, r.end.databaseValue])
+            case .gt: return ("\(col) >= ?", [r.end.databaseValue])
+            case .ge: return ("\(col) >= ?", [r.start.databaseValue])
+            case .lt: return ("\(col) < ?", [r.start.databaseValue])
+            case .le: return ("\(col) < ?", [r.end.databaseValue])
+            default: return ("0", [])
+            }
+        case .meta(let key):
+            // The parser only lets [A-Za-z0-9_] keys through, so the path is safe inline.
+            return textCondition("json_extract(items.meta, '$.\(key)')", p.op, p.value)
+        case .custom(let name):
+            // Value of the field called `name` in the item's own kind.
+            let value = "json_extract(items.meta, '$.fields.\"' || json_extract(f.value, '$.id') || '\"')"
+            let (cond, args) = textCondition(value, p.op, p.value)
+            let sql = """
+                EXISTS (SELECT 1 FROM custom_types ct, json_each(ct.fields) f \
+                WHERE ct.id = items.custom_type_id AND json_extract(f.value, '$.name') = ? COLLATE NOCASE AND \(cond))
+                """
+            return (sql, [name.databaseValue] + args)
+        }
     }
 
     /// Full search statement. Columns: `items.*`, `snippet`, `score`

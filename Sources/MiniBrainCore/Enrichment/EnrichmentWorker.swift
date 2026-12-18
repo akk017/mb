@@ -11,6 +11,8 @@ public struct EnrichmentResult: Sendable, Equatable {
     public var meta: Meta
     /// Suggested tags, merged with `source = ai` (user tags win).
     public var aiTags: [String]
+    /// Decision-model tags above the threshold, merged with `source = auto`.
+    public var autoTags: [String]
     /// Stored in `vec_items`.
     public var embedding: [Float]?
     /// Replaces `items.blob_hash` (e.g. after WebP conversion).
@@ -19,7 +21,9 @@ public struct EnrichmentResult: Sendable, Equatable {
     public var obsoleteBlobs: [String]
 
     public init(content: String? = nil, title: String? = nil, meta: Meta = [:], aiTags: [String] = [],
+                autoTags: [String] = [],
                 embedding: [Float]? = nil, blobHash: String? = nil, obsoleteBlobs: [String] = []) {
+        self.autoTags = autoTags
         self.blobHash = blobHash
         self.obsoleteBlobs = obsoleteBlobs
         self.content = content
@@ -205,7 +209,7 @@ public actor EnrichmentWorker: EnrichmentNotifying {
             onJobFinished?(job.itemID, job.kind, true)
         } catch {
             let now = clock.now
-            let message = String(describing: error)
+            let message = String(String(describing: error).prefix(500))
             let maxAttempts = maxAttempts, baseBackoff = baseBackoff
             try? await database.writer.write { db in
                 try EnrichmentQueue.markFailed(
@@ -241,6 +245,9 @@ public actor EnrichmentWorker: EnrichmentNotifying {
         }
         if !result.aiTags.isEmpty {
             try TagMerger.applyAITags(result.aiTags, to: itemID, in: db)
+        }
+        if !result.autoTags.isEmpty {
+            try TagMerger.applyAutoTags(result.autoTags, to: itemID, in: db)
         }
         if let embedding = result.embedding {
             try VectorStore.upsert(embedding, forItem: itemID, in: db)

@@ -313,6 +313,16 @@ public struct CustomTypeRepository: Sendable {
         }
     }
 
+    /// For the query parser: does any kind have a field with this name?
+    public func fieldExists(named name: String) -> Bool {
+        (try? database.writer.read { db in
+            try Bool.fetchOne(db, sql: """
+                SELECT EXISTS(SELECT 1 FROM custom_types ct, json_each(ct.fields) f
+                               WHERE json_extract(f.value, '$.name') = ? COLLATE NOCASE)
+                """, arguments: [name]) ?? false
+        }) ?? false
+    }
+
     /// For the query parser: does a type with this name exist?
     public func exists(named name: String) -> Bool {
         (try? database.writer.read { db in

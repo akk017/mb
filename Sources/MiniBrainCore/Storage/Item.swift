@@ -144,7 +144,8 @@ public struct Item: Codable, Equatable, Identifiable, Sendable, FetchableRecord,
 }
 
 public enum TagSource: String, Codable, Sendable, DatabaseValueConvertible {
-    case user, ai
+    /// `auto`: scored above the threshold by the decision model (Auto Tags).
+    case user, ai, auto
 }
 
 public struct Tag: Codable, Equatable, Hashable, Sendable, FetchableRecord {
