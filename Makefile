@@ -28,7 +28,7 @@ endif
 
 ifeq ($(CONFIG),release)
 SPM_CONFIG   := -c release -Xswiftc -enable-testing
-XCODE_CONFIG := Release
+XCODE_CONFIG := Release ENABLE_TESTABILITY=YES
 else
 SPM_CONFIG   :=
 XCODE_CONFIG := Debug
