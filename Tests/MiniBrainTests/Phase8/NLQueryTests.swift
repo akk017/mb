@@ -127,7 +127,7 @@ struct FakeTranslator: QueryTranslator {
 
         let env = try AppEnvironment.live(baseDirectory: tmp.url)
         let applied = try await env.database.writer.read { try AppDatabase.migrator.appliedMigrations($0) }
-        #expect(applied == ["v1", "v2", "v3"])
+        #expect(applied == ["v1", "v2", "v3", "v4"])
         #expect(try env.repository.count(includeTrashed: true) == 4)
         #expect(Set(try env.repository.fetchAll().map(\.id)) == ["fixture-text", "fixture-link", "fixture-image"])
         #expect(try env.repository.fetchTrashed().map(\.id) == ["fixture-trashed"])

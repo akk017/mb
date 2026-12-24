@@ -240,7 +240,8 @@ public actor EnrichmentWorker: EnrichmentNotifying {
             changed = true
         }
         if changed {
-            item.updatedAt = now
+            // Not an edit: `updated_at` stays, so a background job on one Mac
+            // never beats a real edit from the other one when syncing.
             try item.update(db)
         }
         if !result.aiTags.isEmpty {

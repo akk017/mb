@@ -52,6 +52,7 @@ SQLite through GRDB 7.
 | `v1` | `items`, `tags`, `item_tags`, `items_fts` (+ 6 sync triggers), `enrichment_queue` |
 | `v2` | `vec_items` (sqlite-vec) + delete trigger |
 | `v3` | `custom_types`, `items.custom_type_id`, rebuilt `items_fts` with a `fields` column |
+| `v4` | `deleted_items` + triggers (permanent deletes are remembered), `custom_types.updated_at` |
 
 Migrations run automatically on open; re-running is a no-op. Opening an older library upgrades it in place without data loss. This is tested against `Tests/Fixtures/v1.sqlite`.
 
@@ -68,7 +69,7 @@ Migrations run automatically on open; re-running is a no-op. Opening an older li
 | `blob_hash` | TEXT NULL | SHA-256 of the stored file (images, PDFs) |
 | `meta` | TEXT | JSON object, default `'{}'` (keys in §3) |
 | `created_at` | DATETIME | GRDB date text, UTC |
-| `updated_at` | DATETIME | Bumped on every edit |
+| `updated_at` | DATETIME | Bumped on every user edit, tag change, trash and restore. **Not** by background jobs: sync compares it |
 | `trashed_at` | DATETIME NULL | Set when moved to Trash |
 | `custom_type_id` | TEXT NULL | (v3) FK → `custom_types.id`, `ON DELETE SET NULL` |
 
@@ -145,6 +146,10 @@ that isn't a web address is appended to the note), after backing up the database
 - **Field values** are stored per item in `items.meta.fields` (`{ fieldID: string }`). Empty values are dropped.
 - **Removing a field** removes its values from all items.
 - **Deleting a type** clears the item link (FK `SET NULL`) and its field values; the items stay.
+
+### 2.8 `deleted_items` (v4)
+`id` TEXT PK, `entity` (`item` \| `kind`), `deleted_at`. Written by delete triggers on
+`items` and `custom_types`; the row goes away if the same id is inserted again.
 
 ### 2.7 `enrichment_queue`
 
@@ -328,3 +333,35 @@ du -sh blobs
 defaults read app.minibrain.MiniBrain
 ```
 The system `sqlite3` can't load sqlite-vec, so queries that touch `vec_items` only work inside the app.
+
+---
+
+## 10. Sync between Macs (`mbtool`)
+
+`make install` installs it with the app; `make mbtool` installs only the tool (→ `~/.local/bin/mbtool`). Quit MiniBrain first.
+
+```sh
+mbtool init --bucket <name> --key <service-account.json>   # first Mac, once
+mbtool sync --bucket <name> --key <service-account.json>   # other Mac, first time (try --dry-run)
+mbtool sync                                                # afterwards, on either Mac
+```
+
+The bucket holds one `brain.db` and `blobs/…`. `sync` downloads it to a temp folder, merges it
+into the local database in one transaction, then uploads the result if this Mac had anything new.
+The upload is refused if the bucket changed meanwhile; sync then merges again.
+
+Items are matched by UUID. *Time* is the later of `updated_at` and `trashed_at`:
+
+| Situation | Result |
+|---|---|
+| On one Mac only | Created on the other (with tags, file, jobs, embedding) |
+| On both, same time | No action |
+| On both, different time | The later one wins, whole item; the loser is written to the log |
+| Deleted on one, not changed after that on the other | Deleted; the full item is written to the log |
+| Deleted on one, changed later on the other | Kept, and comes back |
+
+- **First sync on each Mac:** user tags of both sides are combined (tag changes before v4 left no date).
+- **Kinds** follow the same rules; two kinds with the same name become one, fields matched by name.
+- **Local files:** `<library>/sync/config.json` (bucket, key path), `<library>/sync/log.jsonl` (mode 0600; holds
+  item contents), `<library>/backups/brain-before-sync-*.db` (whenever a sync changes the library; not pruned).
+- **Not synced:** settings, files over 500 MB (only their path is stored). Files in the bucket are never deleted.

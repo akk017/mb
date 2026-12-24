@@ -4,16 +4,27 @@ import CoreText
 import Foundation
 import MiniBrainCore
 
-/// Developer tool. `mbtool make-fixtures <dir>` regenerates Tests/Fixtures.
+/// `mbtool init` / `mbtool sync` keep two Macs in step through a bucket.
+/// `mbtool make-fixtures <dir>` (development) regenerates Tests/Fixtures.
 @main
 struct MBTool {
-    static func main() throws {
+    static func main() async throws {
         let args = CommandLine.arguments.dropFirst()
         guard let command = args.first else {
-            print("usage: mbtool make-fixtures <dir>")
+            print(SyncCommands.usage)
             exit(2)
         }
         switch command {
+        case "init", "sync":
+            do {
+                try await SyncCommands.run(command, Array(args.dropFirst()))
+            } catch {
+                let text = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+                FileHandle.standardError.write(Data("mbtool: \(text)\n".utf8))
+                exit(1)
+            }
+        case "help", "--help", "-h":
+            print(SyncCommands.usage)
         case "make-fixtures":
             let dir = URL(fileURLWithPath: args.dropFirst().first ?? "Tests/Fixtures", isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

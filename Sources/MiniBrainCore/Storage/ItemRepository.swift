@@ -95,7 +95,17 @@ public struct ItemRepository: Sendable {
     /// Attaches a tag (created on demand, case-insensitively unique).
     /// Re-attaching an AI tag the user already has keeps `source = user`.
     public func attachTag(_ name: String, to itemID: String, source: TagSource = .user) throws {
-        try writer.write { db in try Self.attachTag(name, to: itemID, source: source, in: db) }
+        let now = clock.now
+        try writer.write { db in
+            try Self.attachTag(name, to: itemID, source: source, in: db)
+            if source == .user { try Self.touch([itemID], now: now, in: db) }
+        }
+    }
+
+    /// Bumps `updated_at` for user changes stored outside `items` (tags).
+    /// Sync compares this date, so background jobs must not call it.
+    static func touch(_ ids: [String], now: Date, in db: Database) throws {
+        for id in ids { try db.execute(sql: "UPDATE items SET updated_at = ? WHERE id = ?", arguments: [now, id]) }
     }
 
     static func attachTag(_ name: String, to itemID: String, source: TagSource, in db: Database) throws {
@@ -114,7 +124,11 @@ public struct ItemRepository: Sendable {
 
     /// Detaches a tag. The tag row is deleted by trigger once unused.
     public func detachTag(_ name: String, from itemID: String) throws {
-        try writer.write { db in try Self.detachTag(name, from: itemID, in: db) }
+        let now = clock.now
+        try writer.write { db in
+            try Self.detachTag(name, from: itemID, in: db)
+            if db.changesCount > 0 { try Self.touch([itemID], now: now, in: db) }
+        }
     }
 
     static func detachTag(_ name: String, from itemID: String, in db: Database) throws {
@@ -171,10 +185,13 @@ public struct ItemRepository: Sendable {
     /// Renames a tag everywhere. If the new name already exists, the two merge.
     public func renameTag(_ oldName: String, to newName: String) throws {
         let newName = try Self.normalizeTag(newName)
+        let now = clock.now
         try writer.write { db in
             guard let oldID = try Int64.fetchOne(
                 db, sql: "SELECT id FROM tags WHERE name = ? COLLATE NOCASE", arguments: [oldName])
             else { throw MiniBrainError.notFound(oldName) }
+            try Self.touch(
+                String.fetchAll(db, sql: "SELECT item_id FROM item_tags WHERE tag_id = ?", arguments: [oldID]), now: now, in: db)
             if let existing = try Int64.fetchOne(
                 db, sql: "SELECT id FROM tags WHERE name = ? COLLATE NOCASE AND id != ?",
                 arguments: [newName, oldID])
@@ -241,7 +258,7 @@ public struct ItemRepository: Sendable {
     public func trash(_ id: String) throws {
         let now = clock.now
         try writer.write { db in
-            try db.execute(sql: "UPDATE items SET trashed_at = ? WHERE id = ?", arguments: [now, id])
+            try db.execute(sql: "UPDATE items SET trashed_at = ?, updated_at = ? WHERE id = ?", arguments: [now, now, id])
             guard db.changesCount > 0 else { throw MiniBrainError.notFound(id) }
         }
     }
@@ -251,8 +268,9 @@ public struct ItemRepository: Sendable {
     }
 
     public func restore(_ id: String) throws {
+        let now = clock.now
         try writer.write { db in
-            try db.execute(sql: "UPDATE items SET trashed_at = NULL WHERE id = ?", arguments: [id])
+            try db.execute(sql: "UPDATE items SET trashed_at = NULL, updated_at = ? WHERE id = ?", arguments: [now, id])
             guard db.changesCount > 0 else { throw MiniBrainError.notFound(id) }
         }
     }

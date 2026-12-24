@@ -98,7 +98,7 @@ func unit(_ index: Int, _ dim: Int = EmbeddingConfig.dimension) -> [Float] {
              try Int.fetchOne(db, sql: "SELECT count(*) FROM tags"),
              try Int.fetchOne(db, sql: "SELECT count(*) FROM enrichment_queue"))
         }
-        #expect(applied == ["v1", "v2", "v3"])
+        #expect(applied == ["v1", "v2", "v3", "v4"])
         #expect(hasVec)
         #expect(items == 4)
         #expect(tags == 3)

@@ -57,6 +57,7 @@ public enum TagMerger {
     /// User removes a tag (AI or user). It is suppressed for future AI runs.
     public static func userRemoveTag(_ name: String, from itemID: String, now: Date, in db: Database) throws {
         try ItemRepository.detachTag(name, from: itemID, in: db)
+        try ItemRepository.touch([itemID], now: now, in: db)
         guard var item = try Item.fetchOne(db, key: itemID) else { return }
         let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var list = suppressedTags(of: item)
@@ -71,6 +72,7 @@ public enum TagMerger {
     /// User adds a tag: stored as `user`, and lifted from the suppression list.
     public static func userAddTag(_ name: String, to itemID: String, now: Date, in db: Database) throws {
         try ItemRepository.attachTag(name, to: itemID, source: .user, in: db)
+        try ItemRepository.touch([itemID], now: now, in: db)
         guard var item = try Item.fetchOne(db, key: itemID) else { return }
         let key = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let list = suppressedTags(of: item)

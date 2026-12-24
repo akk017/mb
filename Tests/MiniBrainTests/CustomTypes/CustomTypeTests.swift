@@ -23,7 +23,7 @@ func productsType(_ repo: CustomTypeRepository) throws -> CustomType {
         }
         #expect(hasTable)
         #expect(columns.contains("custom_type_id"))
-        #expect(try env.read { try AppDatabase.migrator.appliedMigrations($0) } == ["v1", "v2", "v3"])
+        #expect(try env.read { try AppDatabase.migrator.appliedMigrations($0) } == ["v1", "v2", "v3", "v4"])
     }
 
     @Test func v2DatabaseUpgradesAndKeepsFTS() throws {

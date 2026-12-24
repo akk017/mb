@@ -34,7 +34,7 @@ SPM_CONFIG   :=
 XCODE_CONFIG := Debug
 endif
 
-.PHONY: test test-release build release app dmg install fixtures
+.PHONY: test test-release build release app dmg install fixtures mbtool
 
 test: $(PREREQ)
 ifeq ($(HAS_XCODE),1)
@@ -55,12 +55,20 @@ release: $(PREREQ)
 app: release
 	./scripts/make-app.sh "$$($(SWIFT_ENV) swift build -c release $(SWIFT_FLAGS) --show-bin-path)"
 
+# Command-line sync tool → dist/mbtool, installed to ~/.local/bin
+mbtool: $(PREREQ)
+	$(SWIFT_ENV) swift build -c release $(SWIFT_FLAGS) --product mbtool
+	mkdir -p dist
+	cp "$$($(SWIFT_ENV) swift build -c release $(SWIFT_FLAGS) --show-bin-path)/mbtool" dist/mbtool
+	mkdir -p "$(HOME)/.local/bin"
+	install -m 755 dist/mbtool "$(HOME)/.local/bin/mbtool"
+
 dmg: app
 	./scripts/make-dmg.sh
 
 # Copies the fresh build to /Applications, ejects old MiniBrain disk images,
-# and relaunches it.
-install: app
+# and relaunches it. Also installs mbtool to ~/.local/bin.
+install: app mbtool
 	./scripts/install.sh
 
 fixtures: $(PREREQ)

@@ -147,7 +147,7 @@ Sources/
   MiniBrainCore/   storage, capture, search, enrichment, AI, semantic, NL (no UI)
   MiniBrainUI/     AppState, hotkeys, drop box, library, item actions (SwiftUI/AppKit)
   MiniBrainApp/    @main MenuBarExtra app
-  mbtool/          dev tool: fixture generation
+  mbtool/          sync between Macs (STORAGE.md §10), fixture generation
 Tests/
   MiniBrainTests/  Swift Testing suites, one folder per roadmap phase
   Fixtures/        sample PDFs, PNGs, HTML snippets, schema-v1 database

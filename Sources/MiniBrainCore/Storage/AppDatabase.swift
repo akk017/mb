@@ -61,12 +61,14 @@ public final class AppDatabase: Sendable {
     public static let schemaV1 = "v1"
     public static let schemaV2 = "v2"
     public static let schemaV3 = "v3"
+    public static let schemaV4 = "v4"
 
     public static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration(schemaV1, migrate: migrateV1)
         migrator.registerMigration(schemaV2, migrate: migrateV2)
         migrator.registerMigration(schemaV3, migrate: migrateV3)
+        migrator.registerMigration(schemaV4, migrate: migrateV4)
         return migrator
     }
 
@@ -266,6 +268,43 @@ extension AppDatabase {
             SELECT items.rowid, items.id, items.title, items.note, items.content, \(tagsOf("items.id")),
                    coalesce(items.url, ''), \(fieldsOf("items"))
               FROM items;
+            """)
+    }
+}
+
+extension AppDatabase {
+    /// Schema v4 (sync): permanent deletes are remembered in `deleted_items`,
+    /// and kinds get an `updated_at`. Both are kept by triggers, so every
+    /// delete path (including the Trash purge) is covered.
+    static func migrateV4(_ db: Database) throws {
+        // Same text format GRDB uses for Date columns (UTC, milliseconds).
+        let now = "strftime('%Y-%m-%d %H:%M:%f', 'now')"
+        try db.execute(sql: """
+            CREATE TABLE deleted_items (
+                id          TEXT PRIMARY KEY NOT NULL,
+                entity      TEXT NOT NULL DEFAULT 'item',
+                deleted_at  DATETIME NOT NULL
+            );
+            CREATE TRIGGER items_deleted_ad AFTER DELETE ON items BEGIN
+                INSERT OR REPLACE INTO deleted_items(id, entity, deleted_at) VALUES (old.id, 'item', \(now));
+            END;
+            CREATE TRIGGER items_deleted_ai AFTER INSERT ON items BEGIN
+                DELETE FROM deleted_items WHERE id = new.id;
+            END;
+
+            ALTER TABLE custom_types ADD COLUMN updated_at DATETIME;
+            UPDATE custom_types SET updated_at = created_at;
+            CREATE TRIGGER custom_types_ai AFTER INSERT ON custom_types BEGIN
+                UPDATE custom_types SET updated_at = coalesce(new.updated_at, new.created_at) WHERE id = new.id;
+                DELETE FROM deleted_items WHERE id = new.id;
+            END;
+            CREATE TRIGGER custom_types_au AFTER UPDATE OF name, fields ON custom_types
+            WHEN new.updated_at IS old.updated_at AND (new.name IS NOT old.name OR new.fields IS NOT old.fields) BEGIN
+                UPDATE custom_types SET updated_at = \(now) WHERE id = new.id;
+            END;
+            CREATE TRIGGER custom_types_ad AFTER DELETE ON custom_types BEGIN
+                INSERT OR REPLACE INTO deleted_items(id, entity, deleted_at) VALUES (old.id, 'kind', \(now));
+            END;
             """)
     }
 }
