@@ -3,8 +3,8 @@ import Security
 
 /// Google Cloud Storage over its JSON API, signed in with a service account key.
 public actor GCSRemoteStore: RemoteStore {
-    struct Key: Decodable {
-        let client_email: String
+    public struct Key: Decodable, Sendable {
+        public let client_email: String
         let private_key: String
         let token_uri: String
     }
@@ -19,8 +19,13 @@ public actor GCSRemoteStore: RemoteStore {
     /// `endpoint` can point at a local emulator.
     public init(bucket: String, keyFile: URL, endpoint: String = "https://storage.googleapis.com") throws {
         guard let data = try? Data(contentsOf: keyFile) else { throw SyncError.badKey("can't read \(keyFile.path)") }
+        try self.init(bucket: bucket, keyData: data, endpoint: endpoint)
+    }
+
+    /// Key JSON in memory (from the Keychain).
+    public init(bucket: String, keyData data: Data, endpoint: String = "https://storage.googleapis.com") throws {
         guard let key = try? JSONDecoder().decode(Key.self, from: data) else {
-            throw SyncError.badKey("\(keyFile.path) isn't a service account JSON key")
+            throw SyncError.badKey("not a service account JSON key")
         }
         self.bucket = bucket
         self.key = key

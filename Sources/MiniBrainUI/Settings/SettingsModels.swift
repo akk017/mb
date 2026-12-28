@@ -285,7 +285,7 @@ public final class TypesSettings {
 @MainActor
 @Observable
 public final class SettingsNavigation {
-    public enum Tab: Hashable { case general, shortcuts, types, storage, api, about }
+    public enum Tab: Hashable { case general, shortcuts, types, storage, sync, api, about }
     public var tab: Tab = .general
     public init() {}
 }

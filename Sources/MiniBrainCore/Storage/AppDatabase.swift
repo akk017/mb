@@ -47,6 +47,8 @@ public final class AppDatabase: Sendable {
     public static func makeConfiguration() -> Configuration {
         var config = Configuration()
         config.foreignKeysEnabled = true
+        // In-app sync merges through its own connection while the app writes.
+        config.busyMode = .timeout(15)
         config.prepareDatabase { db in
             let rc = mb_sqlite_vec_register(db.sqliteConnection)
             if rc != SQLITE_OK {

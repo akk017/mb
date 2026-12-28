@@ -6,3 +6,5 @@ dist/
 .serena/
 __pycache__/
 *.pyc
+iOS/*.xcodeproj/
+iOS/build/

@@ -18,6 +18,7 @@ public struct SettingsView: View {
     let about: AboutInfo?
     let localAPI: LocalAPIController?
     let reveal: (URL) -> Void
+    let sync: SyncController?
 
     public init(preferences: AppPreferences, navigation: SettingsNavigation, shortcuts: ShortcutSettings,
                 types: TypesSettings?, storage: StorageSettings?,
@@ -27,9 +28,11 @@ public struct SettingsView: View {
                 onPositionChange: @escaping () -> Void,
                 about: AboutInfo? = nil,
                 localAPI: LocalAPIController? = nil,
+                sync: SyncController? = nil,
                 reveal: @escaping (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }) {
         self.about = about
         self.localAPI = localAPI
+        self.sync = sync
         self.reveal = reveal
         self.preferences = preferences
         self.navigation = navigation
@@ -63,6 +66,11 @@ public struct SettingsView: View {
             }
             .tabItem { Label { Text("Storage") } icon: { Icon(.hardDrive, size: 18) } }
             .tag(SettingsNavigation.Tab.storage)
+            Group {
+                if let sync { SyncSettingsTab(controller: sync) } else { unavailable }
+            }
+            .tabItem { Label { Text("Sync") } icon: { Icon(.refreshCw, size: 18) } }
+            .tag(SettingsNavigation.Tab.sync)
             Group {
                 if let localAPI { LocalAPISettingsTab(controller: localAPI, reveal: reveal) } else { unavailable }
             }

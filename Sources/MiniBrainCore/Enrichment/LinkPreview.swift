@@ -1,6 +1,7 @@
-import AppKit
 import Foundation
+import ImageIO
 import LinkPresentation
+import UniformTypeIdentifiers
 
 /// What a web page offers as its preview.
 public struct LinkPreview: Sendable, Equatable {
@@ -100,23 +101,25 @@ public struct LinkPresentationFetcher: LinkPreviewFetching {
         return LinkPreview(title: title, imageData: data)
     }
 
+    /// Image bytes from the provider, scaled to `maxPixel` and re-encoded as
+    /// PNG. ImageIO only, so it works on macOS and iOS.
     static func loadImageData(_ provider: NSItemProvider, maxPixel: CGFloat) async throws -> Data? {
-        let box: ImageBox = try await withCheckedThrowingContinuation { cont in
-            _ = provider.loadObject(ofClass: NSImage.self) { object, error in
-                if let error { cont.resume(throwing: error) } else { cont.resume(returning: ImageBox(image: object as? NSImage)) }
+        let raw: Data? = try await withCheckedThrowingContinuation { cont in
+            _ = provider.loadDataRepresentation(for: .image) { data, error in
+                if let error { cont.resume(throwing: error) } else { cont.resume(returning: data) }
             }
         }
-        guard let image = box.image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
-        let scale = min(1, maxPixel / CGFloat(max(cg.width, cg.height)))
-        let w = Int(CGFloat(cg.width) * scale), h = Int(CGFloat(cg.height) * scale)
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .high
-        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let scaled = ctx.makeImage() else { return nil }
-        return NSBitmapImageRep(cgImage: scaled).representation(using: .png, properties: [:])
+        guard let raw, let source = CGImageSourceCreateWithData(raw as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxPixel),
+        ]
+        guard let scaled = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, scaled, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
     }
 }
-
-private struct ImageBox: @unchecked Sendable { let image: NSImage? }

@@ -397,7 +397,14 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
                     panel.reposition(self.preferences.dropBoxPosition)
                 },
                 about: AboutInfo.current(dataDirectory: environment?.paths.baseDirectory),
-                localAPI: localAPI)
+                localAPI: localAPI,
+                sync: environment.map { env in
+                    SyncController(paths: env.paths) { [weak self] in
+                        // New items arrive with an embedding job; refresh the library.
+                        env.worker.enrichmentJobsAvailable()
+                        Task { await self?.libraryModel?.refresh() }
+                    }
+                })
             let prefs = preferences
             let window = Self.makeSettingsWindow(ThemedRoot(preferences: prefs) { view })
             window.delegate = self

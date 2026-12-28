@@ -166,7 +166,7 @@ public struct OpenRouterDecisionScorer: TagScoring {
     public static let defaultModel = "langchain/raven-1:free"
     public static let endpoint = URL(string: "https://openrouter.ai/api/v1/decisions")!
     public static var defaultKeyFile: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/openrouter/api-key")
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".config/openrouter/api-key")
     }
 
     public let model: String

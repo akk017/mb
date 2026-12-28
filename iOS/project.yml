@@ -1,0 +1,75 @@
+name: MiniBrainiOS
+options:
+  bundleIdPrefix: app.minibrain
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  MiniBrain:
+    path: ..
+settingGroups:
+  common:
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  MiniBrainiOS:
+    type: application
+    platform: iOS
+    sources:
+      - MiniBrainiOS
+    dependencies:
+      - package: MiniBrain
+        product: MiniBrainCore
+      - target: MiniBrainShare
+    entitlements:
+      path: MiniBrainiOS/MiniBrain.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.minibrain.ios]
+    settings:
+      groups: [common]
+      base:
+        PRODUCT_NAME: MiniBrain
+        PRODUCT_BUNDLE_IDENTIFIER: app.minibrain.ios
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: MiniBrain
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: MiniBrain saves the photos you pick to your library.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  MiniBrainShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - MiniBrainShare
+    dependencies:
+      - package: MiniBrain
+        product: MiniBrainCore
+    entitlements:
+      path: MiniBrainShare/MiniBrainShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.app.minibrain.ios]
+    info:
+      path: MiniBrainShare/Info.plist
+      properties:
+        CFBundleDisplayName: MiniBrain
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 5
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsAttachmentsWithMaxCount: 20
+    settings:
+      groups: [common]
+      base:
+        PRODUCT_NAME: MiniBrainShare
+        PRODUCT_BUNDLE_IDENTIFIER: app.minibrain.ios.share

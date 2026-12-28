@@ -28,7 +28,7 @@ let coreDependencies: [Target.Dependency] = [
 
 let package = Package(
     name: "MiniBrain",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
         .executable(name: "MiniBrain", targets: ["MiniBrainApp"]),
         .library(name: "MiniBrainCore", targets: ["MiniBrainCore"]),
