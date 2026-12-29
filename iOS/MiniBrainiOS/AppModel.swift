@@ -1,6 +1,7 @@
 import Foundation
 import MiniBrainCore
 import Observation
+import UIKit
 
 /// The iPhone library: same database, files, capture, search and
 /// background enrichment as the Mac app.
@@ -26,6 +27,8 @@ final class AppModel {
     var isSyncing = false
     var syncStatus: String?
     var syncError: String?
+    private(set) var live = LiveSync.Status.off
+    private var liveSync: LiveSync?
 
     init() throws {
         paths = try AppPaths().ensureDirectories()
@@ -53,9 +56,25 @@ final class AppModel {
         Task { await reload() }
         listenForShares()
         importShared()
+        let worker = worker
+        liveSync = LiveSync.app(
+            paths: paths, database: database, device: UIDevice.current.name,
+            onChange: { [weak self] in
+                worker.enrichmentJobsAvailable()
+                Task { @MainActor in self?.scheduleReload() }
+            },
+            onStatus: { [weak self] status in Task { @MainActor in self?.live = status } })
+        connect()
         // Simulator testing: SIMCTL_CHILD_MB_SYNC_ON_LAUNCH=1 xcrun simctl launch …
         if ProcessInfo.processInfo.environment["MB_SYNC_ON_LAUNCH"] == "1" { syncNow() }
     }
+
+    // MARK: - Live sync
+
+    /// iOS suspends the app in the background, so it's live only while open
+    /// and catches up each time it's opened.
+    func connect() { if let liveSync { Task { await liveSync.start() } } }
+    func disconnect() { if let liveSync { Task { await liveSync.stop() } } }
 
     // MARK: - Share extension
 
@@ -94,6 +113,7 @@ final class AppModel {
                 syncStatus = "Done: \(r.count(.create)) new, \(r.count(.update)) updated, \(r.count(.delete)) deleted here\(outcome.uploaded ? "; bucket updated" : "")."
                 Log.shared.info("sync \(syncStatus ?? "")", "sync")
                 worker.enrichmentJobsAvailable()
+                await liveSync?.localChanged()
                 await reload()
             } catch {
                 syncStatus = nil

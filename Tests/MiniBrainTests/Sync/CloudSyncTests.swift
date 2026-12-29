@@ -65,4 +65,19 @@ struct CloudSyncTests {
     @Test func keychainRejectsNonKeyJSON() {
         #expect(throws: SyncError.self) { try ServiceAccountKeychain.save(Data(#"{"hello":"world"}"#.utf8)) }
     }
+
+    @Test func firebaseAndBucketEachUseTheirOwnKey() throws {
+        guard ServiceAccountKeychain.load(.bucket) == nil, ServiceAccountKeychain.load(.firebase) == nil else { return } // real keys on this Mac
+        let (dir, paths) = try library()
+        let bucketFile = dir.url.appendingPathComponent("bucket.json"), firebaseFile = dir.url.appendingPathComponent("firebase.json")
+        try Data("bucket".utf8).write(to: bucketFile)
+        try FileManager.default.createDirectory(at: CloudSync.configURL(paths).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"bucket":"b","key":"\#(bucketFile.path)","firstSyncDone":true}"#.utf8).write(to: CloudSync.configURL(paths))
+
+        #expect(CloudSync.keyData(paths, for: .bucket) == Data("bucket".utf8))
+        #expect(CloudSync.keyData(paths, for: .firebase, firebaseKeyFile: firebaseFile) == nil) // never the bucket's
+        try Data("firebase".utf8).write(to: firebaseFile)
+        #expect(CloudSync.keyData(paths, for: .firebase, firebaseKeyFile: firebaseFile) == Data("firebase".utf8))
+        #expect(CloudSync.keyData(paths, for: .bucket) == Data("bucket".utf8))
+    }
 }

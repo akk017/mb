@@ -365,3 +365,24 @@ Items are matched by UUID. *Time* is the later of `updated_at` and `trashed_at`:
 - **Local files:** `<library>/sync/config.json` (bucket, key path), `<library>/sync/log.jsonl` (mode 0600; holds
   item contents), `<library>/backups/brain-before-sync-*.db` (whenever a sync changes the library; not pruned).
 - **Not synced:** settings, files over 500 MB (only their path is stored). Files in the bucket are never deleted.
+
+---
+
+## 11. Live sync (Firebase Realtime Database)
+
+`Sync/LiveSync.swift`, `LiveRecord.swift`, `FirebaseLiveStore.swift`. Runs in the Mac and iPhone apps while a
+Firebase key is set (files use the bucket's own key); uses the merge rules of §10. **An item keeps the UUID it was saved with on every device.**
+
+| Path in the database | Holds |
+|---|---|
+| `/v1/records/<UUID>` | `v` edit time (ms), `d` deleted, `p` the item, its tags, jobs and kind as JSON text, `at` server time (also the `.priority`, for "changes since") |
+| `/v1/files/<hash>` | Name of each file in the bucket, so no device has to list the bucket |
+| `/v1/log/<ms>_<UUID>` | `action` (add, edit, trash, restore, delete, conflict_lost), `device`, `title`, `time`. No item text; kept 90 days |
+
+- **Order:** connect → apply what changed since last time → send ours → follow both sides. An old offline edit never replaces a newer one.
+- **Few calls:** one stream in; one write per burst of edits (1 s), up to 100 items each; nothing when nothing changed. The bucket gets one upload per new file and one download per device that lacks it. It's listed once, by the first device. A new image waits (up to 60 s) for its WebP, so the original isn't uploaded too.
+- **Files refused** (no permission): items with files wait, the rest syncs; Settings › Sync shows why.
+- **Not sent:** embeddings (each device makes its own) and background results (OCR, AI tags) by themselves; unfinished jobs travel with the item.
+- **Local files:** `<library>/sync/live.json` (server time seen, version per UUID; losing it only means a full catch-up), `backups/brain-before-live-sync-*.db` (first run), `sync/log.jsonl` (full text of versions that lost).
+- **Development libraries** (`MINIBRAIN_DATA_DIR` naming another folder than Settings › Storage) don't sync unless `MB_LIVE_SYNC=1`.
+- **Test against the real database:** `TEST_RUNNER_MB_FIREBASE_TEST_KEY=<key.json> make test` (uses `/_test/<UUID>`, then removes it).

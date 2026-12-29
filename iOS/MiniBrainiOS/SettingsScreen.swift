@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 struct SettingsScreen: View {
     let model: AppModel
     @State private var keyEmail: String?
+    @State private var firebaseKeyEmail: String?
+    @State private var importingKey = SyncKey.bucket
     @State private var lastSync: Date?
     @State private var error: String?
     @State private var importing = false
@@ -13,13 +15,18 @@ struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    LabeledContent("Live sync", value: model.live.label)
+                    if let problem = model.live.problem { Text(problem).font(.footnote).foregroundStyle(.orange).textSelection(.enabled) }
+                    keyRows(firebaseKeyEmail, .firebase)
+                } header: {
+                    Text("Firebase")
+                } footer: {
+                    Text("Changes sync within seconds while the app is open. Images and PDFs go through the bucket below.")
+                }
                 Section("Google Cloud Storage") {
                     LabeledContent("Bucket", value: CloudSync.bucket)
-                    LabeledContent("Service account") {
-                        Text(keyEmail ?? "None").lineLimit(1).truncationMode(.middle)
-                            .foregroundStyle(keyEmail == nil ? .secondary : .primary)
-                    }
-                    Button(keyEmail == nil ? "Import Key…" : "Replace Key…") { importing = true }
+                    keyRows(keyEmail, .bucket)
                 }
                 Section {
                     Button {
@@ -51,8 +58,9 @@ struct SettingsScreen: View {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 do {
-                    try ServiceAccountKeychain.save(Data(contentsOf: url))
+                    try ServiceAccountKeychain.save(Data(contentsOf: url), as: importingKey)
                     error = nil
+                    model.connect()
                 } catch {
                     self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 }
@@ -61,8 +69,20 @@ struct SettingsScreen: View {
         }
     }
 
+    @ViewBuilder private func keyRows(_ email: String?, _ key: SyncKey) -> some View {
+        LabeledContent("Service account") {
+            Text(email ?? "None").lineLimit(1).truncationMode(.middle)
+                .foregroundStyle(email == nil ? .secondary : .primary)
+        }
+        Button(email == nil ? "Import Key…" : "Replace Key…") {
+            importingKey = key
+            importing = true
+        }
+    }
+
     private func refresh() {
         keyEmail = CloudSync.keyEmail(model.paths)
+        firebaseKeyEmail = CloudSync.keyEmail(model.paths, for: .firebase)
         lastSync = CloudSync.loadConfig(model.paths)?.lastSync
     }
 }

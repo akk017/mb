@@ -338,6 +338,15 @@ public final class AppPreferences {
         if let path = defaults.string(forKey: Keys.libraryPath), !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
         return nil
     }
+
+    /// False for a development library: MINIBRAIN_DATA_DIR naming another
+    /// folder than the one the app normally uses. MB_LIVE_SYNC=1 allows it.
+    public static func isLiveSyncAllowed(for library: URL, defaults: UserDefaults = .standard,
+                                         environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        guard environment["MINIBRAIN_DATA_DIR"]?.isEmpty == false, environment["MB_LIVE_SYNC"] != "1" else { return true }
+        let usual = libraryBaseDirectory(defaults: defaults, environment: [:]) ?? (try? AppPaths())?.baseDirectory
+        return usual?.standardizedFileURL.path == library.standardizedFileURL.path
+    }
 }
 
 extension Hotkey {

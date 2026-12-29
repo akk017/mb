@@ -34,16 +34,25 @@ public enum CloudSync {
         try encoder.encode(config).write(to: url, options: .atomic)
     }
 
-    /// Keychain first, then the key file `mbtool` remembered.
-    public static func keyData(_ paths: AppPaths) -> Data? {
-        if let data = ServiceAccountKeychain.load() { return data }
-        guard let path = loadConfig(paths)?.key else { return nil }
-        return try? Data(contentsOf: URL(fileURLWithPath: path))
+    /// Mac: where the Firebase key is looked for when none was imported.
+    public static let firebaseKeyFile = URL(fileURLWithPath: NSHomeDirectory())
+        .appendingPathComponent(".config/minibrain/fb-akk017-minibrain.json")
+
+    /// Keychain first, then a file: the one `mbtool` remembered (bucket) or
+    /// `firebaseKeyFile`. One never stands in for the other.
+    public static func keyData(_ paths: AppPaths, for key: SyncKey = .bucket, firebaseKeyFile: URL = firebaseKeyFile) -> Data? {
+        if let data = ServiceAccountKeychain.load(key) { return data }
+        switch key {
+        case .firebase: return try? Data(contentsOf: firebaseKeyFile)
+        case .bucket:
+            guard let path = loadConfig(paths)?.key else { return nil }
+            return try? Data(contentsOf: URL(fileURLWithPath: path))
+        }
     }
 
     /// The service account's email, to show which key is in use.
-    public static func keyEmail(_ paths: AppPaths) -> String? {
-        keyData(paths).flatMap { try? JSONDecoder().decode(GCSRemoteStore.Key.self, from: $0).client_email }
+    public static func keyEmail(_ paths: AppPaths, for key: SyncKey = .bucket) -> String? {
+        keyData(paths, for: key).flatMap { try? JSONDecoder().decode(GoogleAuth.Key.self, from: $0).client_email }
     }
 
     /// One sync. `remote` is for tests; by default the bucket above.
@@ -74,20 +83,27 @@ public enum CloudSync {
     }
 }
 
-/// The service account key in the Keychain (this device only).
+/// Sync uses two service accounts: one for the files in the bucket, one for
+/// the live database.
+public enum SyncKey: String, Sendable {
+    /// Raw value = Keychain account name.
+    case bucket = "service-account"
+    case firebase = "firebase"
+}
+
+/// The service account keys in the Keychain (this device only).
 public enum ServiceAccountKeychain {
     static let service = "app.minibrain.gcs"
-    static let account = "service-account"
 
     /// Validates and stores `data`; returns the service account email.
     @discardableResult
-    public static func save(_ data: Data) throws -> String {
-        guard let key = try? JSONDecoder().decode(GCSRemoteStore.Key.self, from: data) else {
+    public static func save(_ data: Data, as slot: SyncKey = .bucket) throws -> String {
+        guard let key = try? JSONDecoder().decode(GoogleAuth.Key.self, from: data) else {
             throw SyncError.badKey("that file isn't a service account JSON key")
         }
-        delete()
+        delete(slot)
         let attributes: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,
+            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: slot.rawValue,
             kSecValueData: data, kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
         let status = SecItemAdd(attributes as CFDictionary, nil)
@@ -95,17 +111,17 @@ public enum ServiceAccountKeychain {
         return key.client_email
     }
 
-    public static func load() -> Data? {
+    public static func load(_ slot: SyncKey = .bucket) -> Data? {
         let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,
+            kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: slot.rawValue,
             kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne,
         ]
         var out: CFTypeRef?
         return SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
     }
 
-    public static func delete() {
-        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
+    public static func delete(_ slot: SyncKey = .bucket) {
+        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: slot.rawValue]
         SecItemDelete(query as CFDictionary)
     }
 }

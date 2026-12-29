@@ -2,7 +2,9 @@
 
 A local-first "second brain" for macOS 26. Drop or paste links, text, images and
 PDFs into a floating box, then find them again with full-text, filter, semantic and
-natural-language search. Everything stays on your Mac: no account, no cloud. (Only optional link previews fetch the saved page.)
+natural-language search. Everything works offline, from a library on your own device. Three optional features use the
+internet: link previews (fetch the saved page), Auto Tags (send item text to OpenRouter, only with a key) and sync
+(your own Firebase database and Google Cloud Storage bucket, only with a key).
 
 - **⌘⇧Space** — toggle the drop box (floats over every Space and full-screen apps)
 - **⌘⇧B** — open the library
@@ -56,6 +58,18 @@ Price > 300                        "Buy Link" contains amazon          # fields 
 - **Dates:** 2026-11-02, 2-Nov-2026, 2 Nov 2026, Nov 2 2026, November 2, 2026, 02/11/2026 (day/month by locale), Nov 2026 (whole month), 2026, today, yesterday, 3 days ago, this/last week|month|year.
 - `kind:` accepts text, link, image, pdf, md, files or a custom kind's name; built-in kinds match only items without a custom kind. `type:` still works.
 - A misspelled field is reported (`unknown field 'titel' — did you mean title?`).
+
+## Live sync (Macs and iPhone)
+
+Import two Google service account keys on every device (Settings › Sync). Changes then reach the other
+devices in a second or two; the iPhone is live while the app is open and catches up when it's opened.
+
+- **Firebase key**, for items: needs **Firebase Realtime Database Admin** on the Firebase project. On a Mac,
+  `~/.config/minibrain/fb-akk017-minibrain.json` is used when none was imported.
+- **Bucket key**, for images and PDFs (the same one as Sync Now): needs **Storage Object Admin** on the bucket.
+  Without it, text still syncs.
+
+Keep the database in locked mode. How it works: [STORAGE.md](STORAGE.md) §11.
 
 ## Local API (Python & scripts)
 

@@ -18,6 +18,8 @@ public enum SyncError: Error, Equatable, LocalizedError {
     case newerSchema(String)
     case badKey(String)
     case http(Int, String)
+    /// The live database (Firebase).
+    case live(Int, String)
     case corruptDownload(String)
 
     public var errorDescription: String? {
@@ -28,6 +30,8 @@ public enum SyncError: Error, Equatable, LocalizedError {
         case .newerSchema(let what): "\(what) was written by a newer MiniBrain. Update MiniBrain and mbtool on this Mac first."
         case .badKey(let why): "Service account key: \(why)"
         case .http(let status, let body): "Google Cloud Storage answered \(status): \(body)"
+        case .live(401, _), .live(403, _): "Firebase refused this key. It needs the Firebase Realtime Database Admin role."
+        case .live(let status, let body): "Firebase answered \(status): \(body)"
         case .corruptDownload(let name): "\(name) arrived damaged (checksum mismatch). Nothing was changed; run sync again."
         }
     }

@@ -90,6 +90,8 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
     private var autoShow: DropBoxAutoShow?
     private let watchdog = MainThreadWatchdog()
     private var localAPI: LocalAPIController?
+    private var syncController: SyncController?
+    private var liveSync: LiveSync?
 
     public override init() { super.init() }
 
@@ -129,6 +131,7 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
                 }
             }
             startLocalAPI()
+            startLiveSync(env)
         } catch {
             startupError = error.localizedDescription
             Log.shared.error("Startup failed: \(error)")
@@ -150,6 +153,28 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
             importer: CSVImporter(items: items),
             exporter: CSVExporter(repository: env.repository, customTypes: env.customTypes, blobs: env.blobs),
             search: SearchService(database: env.database, parser: QueryParser(customTypeExists: { types.exists(named: $0) }, customFieldExists: { types.fieldExists(named: $0) })))
+    }
+
+    /// Shares changes with the other devices while the app runs.
+    private func startLiveSync(_ env: AppEnvironment) {
+        let refresh: @Sendable () -> Void = { [weak self] in
+            // New items arrive with an embedding job; refresh the library.
+            env.worker.enrichmentJobsAvailable()
+            Task { @MainActor in self?.libraryModel?.scheduleRefresh() }
+        }
+        let live = LiveSync.app(
+            paths: env.paths, database: env.database, device: Host.current().localizedName ?? "Mac",
+            isAllowed: AppPreferences.isLiveSyncAllowed(for: env.paths.baseDirectory), onChange: refresh,
+            onStatus: { [weak self] status in Task { @MainActor in self?.syncController?.live = status } })
+        let reconnect: @Sendable () -> Void = { Task { await live.start() } }
+        liveSync = live
+        syncController = SyncController(paths: env.paths, onKeyChanged: reconnect) {
+            refresh()
+            Task { await live.localChanged() }
+        }
+        // A connection doesn't survive sleep.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in reconnect() }
+        reconnect()
     }
 
     /// Local HTTP API for scripts (Settings › API; off by default).
@@ -208,6 +233,11 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
         window.setContentSize(settingsMinSize)
         window.center()
         window.setFrameAutosaveName("MiniBrainSettings")
+        // The remembered size can be smaller than today's minimum.
+        let size = window.contentRect(forFrameRect: window.frame).size
+        if size.width < settingsMinSize.width || size.height < settingsMinSize.height {
+            window.setContentSize(NSSize(width: max(size.width, settingsMinSize.width), height: max(size.height, settingsMinSize.height)))
+        }
         return window
     }
 
@@ -225,6 +255,7 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
         registrar?.unregisterAll()
         dragMonitor?.stop()
         if let worker = environment?.worker { Task { await worker.stop() } }
+        if let liveSync { Task { await liveSync.stop() } }
     }
 
     // MARK: WindowPresenting
@@ -233,11 +264,6 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
         if visible {
             dropBoxModelRefreshed()
             makeDropBoxIfNeeded()?.show(at: preferences.dropBoxPosition, takeFocus: true)
-        // The remembered size can be smaller than today's minimum.
-        let size = window.contentRect(forFrameRect: window.frame).size
-        if size.width < settingsMinSize.width || size.height < settingsMinSize.height {
-            window.setContentSize(NSSize(width: max(size.width, settingsMinSize.width), height: max(size.height, settingsMinSize.height)))
-        }
         } else {
             dropBoxPanel?.orderOut(nil)
         }
@@ -404,13 +430,7 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
                 },
                 about: AboutInfo.current(dataDirectory: environment?.paths.baseDirectory),
                 localAPI: localAPI,
-                sync: environment.map { env in
-                    SyncController(paths: env.paths) { [weak self] in
-                        // New items arrive with an embedding job; refresh the library.
-                        env.worker.enrichmentJobsAvailable()
-                        Task { await self?.libraryModel?.refresh() }
-                    }
-                })
+                sync: syncController)
             let prefs = preferences
             let window = Self.makeSettingsWindow(ThemedRoot(preferences: prefs) { view })
             window.delegate = self

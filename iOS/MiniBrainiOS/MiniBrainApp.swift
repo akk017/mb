@@ -19,7 +19,11 @@ struct MiniBrainApp: App {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { model?.importShared() }
+                switch phase {
+                case .active: model?.importShared(); model?.connect()
+                case .background: model?.disconnect()
+                default: break
+                }
             }
             .task {
                 guard model == nil, startupError == nil else { return }

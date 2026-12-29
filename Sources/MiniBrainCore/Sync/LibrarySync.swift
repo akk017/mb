@@ -105,7 +105,7 @@ public struct LibrarySync: Sendable {
         return try theirs.writer.read { remote in
             try ours.writer.write { db in
                 let report = try LibraryMerger.merge(remote: remote, into: db, combineTags: combineTags, now: now)
-                if log { try append(report.entries) }
+                if log { try Self.append(report.entries, to: logURL) }
                 return report
             }
         }
@@ -196,7 +196,7 @@ public struct LibrarySync: Sendable {
 
     // MARK: - Log
 
-    private func append(_ entries: [SyncLogEntry]) throws {
+    static func append(_ entries: [SyncLogEntry], to logURL: URL) throws {
         guard !entries.isEmpty else { return }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -204,7 +204,7 @@ public struct LibrarySync: Sendable {
         var data = Data()
         for entry in entries { data += try encoder.encode(entry) + Data("\n".utf8) }
         let fm = FileManager.default
-        try fm.createDirectory(at: syncDirectory, withIntermediateDirectories: true)
+        try fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !fm.fileExists(atPath: logURL.path) {
             // Holds item contents: readable by this user only.
             guard fm.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {

@@ -41,3 +41,20 @@ import Testing
         window.setFrameAutosaveName("")
     }
 }
+
+/// A shell that exports MINIBRAIN_DATA_DIR passes it on to the app.
+@Suite @MainActor struct LiveSyncLibraryTests {
+    private func allowed(_ path: String, setting: String?, _ environment: [String: String]) -> Bool {
+        let defaults = makeDefaults()
+        if let setting { defaults.set(setting, forKey: "libraryPath") }
+        return AppPreferences.isLiveSyncAllowed(for: URL(fileURLWithPath: path), defaults: defaults, environment: environment)
+    }
+
+    @Test func onlyADevelopmentLibraryIsKeptOut() {
+        #expect(allowed("/Users/x/Brain", setting: "/Users/x/Brain", [:]))
+        #expect(allowed("/Users/x/Brain", setting: "/Users/x/Brain", ["MINIBRAIN_DATA_DIR": "/Users/x/Brain/"]))
+        #expect(!allowed("/tmp/dev", setting: "/Users/x/Brain", ["MINIBRAIN_DATA_DIR": "/tmp/dev"]))
+        #expect(!allowed("/tmp/dev", setting: nil, ["MINIBRAIN_DATA_DIR": "/tmp/dev"]))
+        #expect(allowed("/tmp/dev", setting: nil, ["MINIBRAIN_DATA_DIR": "/tmp/dev", "MB_LIVE_SYNC": "1"]))
+    }
+}
