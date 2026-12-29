@@ -191,7 +191,8 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
         self.dragMonitor = monitor
     }
 
-    static let settingsMinSize = NSSize(width: 600, height: 420)
+    /// Below 680 the seven tabs don't fit and macOS moves them into a "»" menu.
+    static let settingsMinSize = NSSize(width: 720, height: 420)
 
     /// Resizable Settings window (min 600×420); its size and place are remembered.
     static func makeSettingsWindow(_ content: some View) -> NSWindow {
@@ -232,6 +233,11 @@ public final class AppController: NSObject, NSApplicationDelegate, WindowPresent
         if visible {
             dropBoxModelRefreshed()
             makeDropBoxIfNeeded()?.show(at: preferences.dropBoxPosition, takeFocus: true)
+        // The remembered size can be smaller than today's minimum.
+        let size = window.contentRect(forFrameRect: window.frame).size
+        if size.width < settingsMinSize.width || size.height < settingsMinSize.height {
+            window.setContentSize(NSSize(width: max(size.width, settingsMinSize.width), height: max(size.height, settingsMinSize.height)))
+        }
         } else {
             dropBoxPanel?.orderOut(nil)
         }

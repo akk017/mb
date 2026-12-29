@@ -80,7 +80,7 @@ public struct SettingsView: View {
                 .tabItem { Label { Text("About") } icon: { Icon(.brain, size: 18) } }
                 .tag(SettingsNavigation.Tab.about)
         }
-        .frame(minWidth: 600, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        .frame(minWidth: AppController.settingsMinSize.width, maxWidth: .infinity, minHeight: AppController.settingsMinSize.height, maxHeight: .infinity)
         .tint(Theme.accent)
     }
 
